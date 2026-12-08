@@ -1,0 +1,21 @@
+[package]
+name = "ctx-reap-proxy"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[[bin]]
+name = "ctx-reap"
+path = "src/main.rs"
+
+[dependencies]
+axum = "0.8"
+ctx-reap-core.workspace = true
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream"] }
+serde.workspace = true
+serde_json.workspace = true
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
+toml = "0.9"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "ansi"] }
+url = { version = "2", features = ["serde"] }

@@ -1,0 +1,8 @@
+listen = "127.0.0.1:8080"
+upstream_base_url = "https://api.openai.com/v1"
+max_request_bytes = 16777216
+
+[collection]
+mode = "off" # set to "closed_exchanges" to enable compaction
+min_tool_output_bytes = 1024
+retain_recent_exchanges = 1
