@@ -3,3 +3,7 @@ name = "ctx-reap-store"
 version.workspace = true
 edition.workspace = true
 publish = false
+
+[dependencies]
+ctx-reap-core.workspace = true
+getrandom = "0.4"

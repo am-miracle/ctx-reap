@@ -1,5 +1,7 @@
 //! compacts tool results in chat and responses histories
 
+pub mod projection;
+
 use std::collections::{HashMap, HashSet};
 
 use serde_json::{Value, json};
@@ -29,37 +31,50 @@ enum Item<'a> {
 
 /// compacts tool results in a Chat Completions `messages` array
 pub fn compact_chat_messages(messages: &mut [Value], policy: Policy) -> Compaction {
-    compact(messages, policy, "content", |message| match message["role"].as_str() {
-        Some("assistant") => {
-            let calls = message["tool_calls"].as_array();
-            if let Some(calls) = calls.filter(|calls| !calls.is_empty()) {
-                Item::Calls(calls.iter().filter_map(|call| call["id"].as_str()).collect())
-            } else if (message["tool_calls"].is_null() || calls.is_some())
-                && message["function_call"].is_null()
-                && message["content"]
-                    .as_str()
-                    .is_some_and(|text| !text.trim().is_empty())
-            {
-                Item::Answer
-            } else {
-                Item::Other
+    compact(
+        messages,
+        policy,
+        "content",
+        |message| match message["role"].as_str() {
+            Some("assistant") => {
+                let calls = message["tool_calls"].as_array();
+                if let Some(calls) = calls.filter(|calls| !calls.is_empty()) {
+                    Item::Calls(
+                        calls
+                            .iter()
+                            .filter_map(|call| call["id"].as_str())
+                            .collect(),
+                    )
+                } else if (message["tool_calls"].is_null() || calls.is_some())
+                    && message["function_call"].is_null()
+                    && message["content"]
+                        .as_str()
+                        .is_some_and(|text| !text.trim().is_empty())
+                {
+                    Item::Answer
+                } else {
+                    Item::Other
+                }
             }
-        }
-        Some("tool") => message["tool_call_id"]
-            .as_str()
-            .map_or(Item::Other, Item::Output),
-        _ => Item::Boundary,
-    })
+            Some("tool") => message["tool_call_id"]
+                .as_str()
+                .map_or(Item::Other, Item::Output),
+            _ => Item::Boundary,
+        },
+    )
 }
 
 /// compacts tool results in a Responses API `input` array
 /// reasoning and hosted tool items do not open or close an exchange
 pub fn compact_responses_input(items: &mut [Value], policy: Policy) -> Compaction {
     compact(items, policy, "output", |item| {
-        match item["type"].as_str().or(item["role"].as_str().map(|_| "message")) {
-            Some("function_call" | "custom_tool_call") => {
-                item["call_id"].as_str().map_or(Item::Other, |id| Item::Calls(vec![id]))
-            }
+        match item["type"]
+            .as_str()
+            .or(item["role"].as_str().map(|_| "message"))
+        {
+            Some("function_call" | "custom_tool_call") => item["call_id"]
+                .as_str()
+                .map_or(Item::Other, |id| Item::Calls(vec![id])),
             Some("function_call_output" | "custom_tool_call_output") => {
                 item["call_id"].as_str().map_or(Item::Other, Item::Output)
             }
