@@ -1,10 +1,16 @@
-//! local proxy state; archived context in SQLite will follow
+//! local proxy state: the owner key and branch projections in SQLite
+
+mod sqlite;
+#[cfg(test)]
+mod test_dir;
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::Path;
 
 use ctx_reap_core::projection::{OWNER_KEY_LEN, OwnerKey};
+
+pub use sqlite::SqliteProjectionStore;
 
 /// reads the owner key at `path`, generating it on first run
 pub fn load_or_create_owner_key(path: &Path) -> io::Result<OwnerKey> {
@@ -67,28 +73,11 @@ fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
     use std::sync::{Arc, Barrier};
     use std::thread;
 
     use super::*;
-
-    struct TempDir(PathBuf);
-
-    impl TempDir {
-        fn new(name: &str) -> Self {
-            let dir =
-                std::env::temp_dir().join(format!("ctx-reap-store-{}-{name}", std::process::id()));
-            let _ = fs::remove_dir_all(&dir);
-            Self(dir)
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
+    use crate::test_dir::TempDir;
 
     #[test]
     fn creates_a_private_key_once_and_reloads_it() {

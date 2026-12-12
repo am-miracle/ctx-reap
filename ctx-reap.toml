@@ -3,6 +3,15 @@ upstream_base_url = "https://api.openai.com/v1"
 max_request_bytes = 16777216
 
 [collection]
-mode = "off" # set to "closed_exchanges" to enable compaction
+mode = "off" # "closed_exchanges" rewrites every request; "epochs" keeps a stable projection per branch
 min_tool_output_bytes = 1024
 retain_recent_exchanges = 1
+
+[collection.epochs]
+# owner_key_path = "/path/to/owner.key" # defaults to $XDG_STATE_HOME/ctx-reap/owner.key
+# database_path = "/path/to/projections.sqlite3" # defaults to $XDG_STATE_HOME/ctx-reap/projections.sqlite3
+retain_branches_secs = 604800 # delete branches unused this long; 0 keeps them forever
+high_watermark_tokens = 100000
+low_watermark_tokens = 60000
+min_reduction_tokens = 2000
+cache_retention_secs = 300
