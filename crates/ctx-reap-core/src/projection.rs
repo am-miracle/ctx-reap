@@ -44,6 +44,39 @@ impl Digest {
     }
 }
 
+impl Digest {
+    /// identifies an assistant message by its text and tool calls only, so the
+    /// message a client rebuilds from a response or from stream deltas still matches
+    pub fn of_turn(message: &Value) -> Self {
+        let mut hasher = Sha256::new();
+        hasher.update(b"ctx-reap turn v1\0");
+        let mut text = String::new();
+        match &message["content"] {
+            Value::String(content) => text.push_str(content),
+            Value::Array(parts) => parts
+                .iter()
+                .filter_map(|part| part["text"].as_str())
+                .for_each(|part| text.push_str(part)),
+            _ => {}
+        }
+        hash_value(&mut hasher, &Value::String(text));
+        let calls = message["tool_calls"]
+            .as_array()
+            .map_or(&[][..], Vec::as_slice);
+        hasher.update((calls.len() as u64).to_le_bytes());
+        for call in calls {
+            for field in [
+                &call["id"],
+                &call["function"]["name"],
+                &call["function"]["arguments"],
+            ] {
+                hash_value(&mut hasher, field);
+            }
+        }
+        Self(hasher.finalize().into())
+    }
+}
+
 pub fn digest_chain(messages: &[Value]) -> Vec<Digest> {
     messages.iter().map(Digest::of_message).collect()
 }
@@ -109,6 +142,17 @@ pub struct Override {
     pub archived: Option<RefId>,
 }
 
+/// replaces the assistant message delivered at `position` with the turn the provider
+/// produced, including the recall rounds the client never saw; it applies only while
+/// the history holds a message with `key` there
+#[derive(Clone, Debug, PartialEq)]
+pub struct Turn {
+    pub position: usize,
+    /// [`Digest::of_turn`] of the delivered message
+    pub key: Digest,
+    pub messages: Vec<Value>,
+}
+
 /// overrides committed when the branch entered `epoch`
 #[derive(Clone, Debug, PartialEq)]
 pub struct Boundary {
@@ -123,6 +167,8 @@ pub struct Branch {
     pub chain: Vec<Digest>,
     pub epoch: Epoch,
     pub boundaries: Vec<Boundary>,
+    /// ordered by position, then key
+    pub turns: Vec<Turn>,
     pub definitions: Digest,
     pub last_used: SystemTime,
     /// provider prompt tokens per locally estimated token, once a response has reported usage
@@ -142,6 +188,7 @@ pub struct NewBranch {
     pub owner: Owner,
     pub chain: Vec<Digest>,
     pub boundaries: Vec<Boundary>,
+    pub turns: Vec<Turn>,
     pub definitions: Digest,
     pub created: SystemTime,
     pub calibration: Option<f64>,
@@ -158,6 +205,7 @@ impl NewBranch {
             owner,
             chain,
             boundaries: Vec::new(),
+            turns: Vec::new(),
             definitions,
             created,
             calibration: None,
@@ -264,6 +312,12 @@ pub trait ProjectionStore {
     /// deletes the owner's archived output while receipts may still refer to it
     fn purge(&self, owner: &Owner, ref_id: &RefId) -> Result<bool, StoreError>;
 
+    /// records a turn, replacing one with the same position and key
+    fn record_turn(&self, id: BranchId, turn: Turn) -> Result<(), StoreError>;
+
+    /// deletes the turns at these positions with these keys
+    fn discard_turns(&self, id: BranchId, turns: &[(usize, Digest)]) -> Result<(), StoreError>;
+
     /// records the definitions and time of the latest request on the branch
     fn touch(&self, id: BranchId, definitions: Digest, at: SystemTime) -> Result<(), StoreError>;
 
@@ -317,6 +371,14 @@ impl<S: ProjectionStore + ?Sized> ProjectionStore for Box<S> {
 
     fn purge(&self, owner: &Owner, ref_id: &RefId) -> Result<bool, StoreError> {
         (**self).purge(owner, ref_id)
+    }
+
+    fn record_turn(&self, id: BranchId, turn: Turn) -> Result<(), StoreError> {
+        (**self).record_turn(id, turn)
+    }
+
+    fn discard_turns(&self, id: BranchId, turns: &[(usize, Digest)]) -> Result<(), StoreError> {
+        (**self).discard_turns(id, turns)
     }
 
     fn touch(&self, id: BranchId, definitions: Digest, at: SystemTime) -> Result<(), StoreError> {
@@ -419,5 +481,30 @@ mod tests {
             )
         );
         assert_ne!(digest, Digest::of_message(&request));
+    }
+
+    #[test]
+    fn turn_digest_ignores_fields_clients_drop_or_rebuild() {
+        let delivered = json!({
+            "role": "assistant",
+            "content": "Let me check.",
+            "refusal": null,
+            "annotations": [],
+            "tool_calls": [{"id": "a", "type": "function", "function": {"name": "shell", "arguments": "{}"}}]
+        });
+        let rebuilt = json!({
+            "role": "assistant",
+            "content": [{"type": "text", "text": "Let me "}, {"type": "text", "text": "check."}],
+            "tool_calls": [{"id": "a", "function": {"arguments": "{}", "name": "shell"}}]
+        });
+
+        assert_eq!(Digest::of_turn(&delivered), Digest::of_turn(&rebuilt));
+        for changed in [
+            json!({"content": "Let me check!", "tool_calls": rebuilt["tool_calls"]}),
+            json!({"content": "Let me check."}),
+            json!({"content": "Let me check.", "tool_calls": [{"id": "b", "function": {"name": "shell", "arguments": "{}"}}]}),
+        ] {
+            assert_ne!(Digest::of_turn(&delivered), Digest::of_turn(&changed));
+        }
     }
 }

@@ -8,7 +8,7 @@ use serde_json::json;
 
 use super::{
     ArchiveEntry, Boundary, BranchId, Digest, Epoch, Expired, NewBranch, Override, Owner,
-    ProjectionStore, RefId, StoreError,
+    ProjectionStore, RefId, StoreError, Turn,
 };
 
 /// generates one `#[test]` per conformance check, building a fresh store from `$make` each time
@@ -33,6 +33,7 @@ macro_rules! projection_store_conformance {
             rejected_advances_write_no_archive_entries,
             archiving_an_entry_again_keeps_one_pinned_record,
             purged_records_read_as_missing,
+            turns_are_recorded_replaced_discarded_and_inherited,
         );
     };
     (@tests $make:expr; $($name:ident),* $(,)?) => {
@@ -492,4 +493,50 @@ pub fn purged_records_read_as_missing(store: impl ProjectionStore) {
 
     assert_eq!(store.archived(&owner(0), id, &ref_id).unwrap(), None);
     assert_eq!(store.branch(id).unwrap().boundaries[0].overrides, [o]);
+}
+
+pub fn turns_are_recorded_replaced_discarded_and_inherited(store: impl ProjectionStore) {
+    let turn = |position, key, text: &str| Turn {
+        position,
+        key: digest(key),
+        messages: vec![json!({"role": "assistant", "content": text, "n": 1.50})],
+    };
+    let id = store.create(root(owner(0), chain(&[1, 2, 3]))).unwrap();
+
+    for t in [
+        turn(3, 2, "b"),
+        turn(3, 1, "a"),
+        turn(1, 1, "c"),
+        turn(3, 1, "a2"),
+    ] {
+        store.record_turn(id, t).unwrap();
+    }
+    assert_eq!(
+        store.branch(id).unwrap().turns,
+        [turn(1, 1, "c"), turn(3, 1, "a2"), turn(3, 2, "b")]
+    );
+
+    store
+        .discard_turns(id, &[(3, digest(1)), (9, digest(9))])
+        .unwrap();
+    let turns = store.branch(id).unwrap().turns;
+    assert_eq!(turns, [turn(1, 1, "c"), turn(3, 2, "b")]);
+
+    let fork = store
+        .create(NewBranch {
+            turns: turns[..1].to_vec(),
+            ..root(owner(0), chain(&[1, 2, 7]))
+        })
+        .unwrap();
+    assert_eq!(store.branch(fork).unwrap().turns, [turn(1, 1, "c")]);
+
+    let missing = BranchId(99);
+    assert!(matches!(
+        store.record_turn(missing, turn(0, 0, "x")),
+        Err(StoreError::UnknownBranch(_))
+    ));
+    assert!(matches!(
+        store.discard_turns(missing, &[]),
+        Err(StoreError::UnknownBranch(_))
+    ));
 }

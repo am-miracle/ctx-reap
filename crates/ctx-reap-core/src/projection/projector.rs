@@ -7,9 +7,10 @@ use serde_json::Value;
 
 use super::{
     Advance, AdvanceInput, AdvancePolicy, ArchiveEntry, Boundary, Branch, BranchId, Digest, Epoch,
-    Expired, NewBranch, Override, Owner, ProjectionStore, Recall, RefId, StoreError, digest_chain,
-    exchange_digests,
+    Expired, NewBranch, Override, Owner, ProjectionStore, Recall, RefId, StoreError, Turn,
+    digest_chain, exchange_digests,
 };
+use crate::recall::{self, RecallLimits};
 use crate::{Policy, Protocol, closed_exchanges, compactable_output, receipt, with_receipt};
 
 #[derive(Clone, Copy, Debug)]
@@ -37,6 +38,8 @@ pub struct Projection {
     pub items: Vec<Value>,
     /// overrides in effect, each replacing one original item
     pub receipts: usize,
+    /// turns restored in place of delivered assistant messages
+    pub restored: usize,
     pub omitted_bytes: usize,
     /// local estimate of the projected request; pass it to [`Projector::calibrate`]
     /// with the provider's reported prompt tokens
@@ -131,6 +134,41 @@ impl<S: ProjectionStore> Projector<S> {
         Ok(Some(calibration))
     }
 
+    /// answers a `ctx_reap_recall` call made in the `round`th recall round of a request
+    /// on `branch`, as tool result text
+    pub fn answer_recall(
+        &self,
+        owner: &Owner,
+        branch: BranchId,
+        arguments: &str,
+        round: usize,
+        limits: &RecallLimits,
+    ) -> String {
+        recall::answer(arguments, round, limits, |ref_id| {
+            self.recall(owner, branch, ref_id)
+        })
+    }
+
+    /// records that the assistant message `delivered` stands for `messages` once the
+    /// client's history holds it at `position`
+    pub fn record_turn(
+        &self,
+        branch: BranchId,
+        position: usize,
+        delivered: &Value,
+        messages: Vec<Value>,
+    ) -> Result<(), StoreError> {
+        let _guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
+        self.store.record_turn(
+            branch,
+            Turn {
+                position,
+                key: Digest::of_turn(delivered),
+                messages,
+            },
+        )
+    }
+
     /// commits any advance before returning, so a retried request receives the same
     /// projection; an empty history has no branch and yields `None`
     pub fn project(&self, request: &EpochRequest) -> Result<Option<Projection>, StoreError> {
@@ -143,7 +181,7 @@ impl<S: ProjectionStore> Projector<S> {
         let mut branch = self.resolve(request, &chain)?;
         let ratio = branch.calibration.unwrap_or(1.0);
         let calibrate = |tokens: u64| (tokens as f64 * ratio).round() as u64;
-        let mut items = apply(request.items, &branch.boundaries);
+        let mut items = apply(request.items, &branch);
         let candidates = self.candidates(request, &branch, &chain);
         let savings: Vec<u64> = candidates
             .iter()
@@ -171,13 +209,13 @@ impl<S: ProjectionStore> Projector<S> {
                 {
                     Ok(_) => {
                         branch = self.store.branch(branch.id)?;
-                        items = apply(request.items, &branch.boundaries);
+                        items = apply(request.items, &branch);
                         Some(advance)
                     }
                     // another process sharing the store committed first; use its projection
                     Err(StoreError::StaleEpoch { .. }) => {
                         branch = self.store.branch(branch.id)?;
-                        items = apply(request.items, &branch.boundaries);
+                        items = apply(request.items, &branch);
                         None
                     }
                     Err(error) => {
@@ -192,6 +230,16 @@ impl<S: ProjectionStore> Projector<S> {
             .touch(branch.id, request.definitions, request.now)?;
 
         let receipts = override_positions(&branch.boundaries).len();
+        let restored = branch
+            .turns
+            .iter()
+            .filter(|turn| {
+                request
+                    .items
+                    .get(turn.position)
+                    .is_some_and(|item| Digest::of_turn(item) == turn.key)
+            })
+            .count();
         let estimated_tokens = request.overhead_tokens + estimate_tokens(&items);
         Ok(Some(Projection {
             estimated_tokens,
@@ -203,6 +251,7 @@ impl<S: ProjectionStore> Projector<S> {
             omitted_bytes: serialized_len(request.items).saturating_sub(serialized_len(&items)),
             items,
             receipts,
+            restored,
         }))
     }
 
@@ -229,6 +278,12 @@ impl<S: ProjectionStore> Projector<S> {
                     owner: request.owner,
                     chain: chain.to_vec(),
                     boundaries,
+                    turns: found
+                        .branch
+                        .turns
+                        .into_iter()
+                        .filter(|turn| turn.position < found.shared)
+                        .collect(),
                     definitions: found.branch.definitions,
                     created: found.branch.last_used,
                     calibration: found.branch.calibration,
@@ -241,6 +296,24 @@ impl<S: ProjectionStore> Projector<S> {
                 request.now,
             ))?,
         };
+        let branch = self.store.branch(id)?;
+        // a delivered message the history now holds confirms its turn; any other
+        // message at that position means a retry replaced it
+        let stale: Vec<_> = branch
+            .turns
+            .iter()
+            .filter(|turn| {
+                request
+                    .items
+                    .get(turn.position)
+                    .is_some_and(|item| Digest::of_turn(item) != turn.key)
+            })
+            .map(|turn| (turn.position, turn.key))
+            .collect();
+        if stale.is_empty() {
+            return Ok(branch);
+        }
+        self.store.discard_turns(id, &stale)?;
         self.store.branch(id)
     }
 
@@ -319,11 +392,21 @@ fn override_positions(boundaries: &[Boundary]) -> HashMap<usize, &[Value]> {
         .collect()
 }
 
-fn apply(items: &[Value], boundaries: &[Boundary]) -> Vec<Value> {
-    let overrides = override_positions(boundaries);
+fn apply(items: &[Value], branch: &Branch) -> Vec<Value> {
+    let overrides = override_positions(&branch.boundaries);
+    let turns: HashMap<_, _> = branch
+        .turns
+        .iter()
+        .map(|turn| ((turn.position, turn.key), turn.messages.as_slice()))
+        .collect();
     let mut projected = Vec::with_capacity(items.len());
     for (position, item) in items.iter().enumerate() {
-        match overrides.get(&position) {
+        let replacement = overrides.get(&position).copied().or_else(|| {
+            (!turns.is_empty())
+                .then(|| turns.get(&(position, Digest::of_turn(item))).copied())
+                .flatten()
+        });
+        match replacement {
             Some(messages) => projected.extend_from_slice(messages),
             None => projected.push(item.clone()),
         }
@@ -731,6 +814,102 @@ mod tests {
                 Recall::Unavailable
             );
         }
+    }
+
+    #[test]
+    fn answers_recall_calls_only_within_the_owning_branch() {
+        let projector = projector(1, u64::MAX).archive_outputs(true);
+        let mut items = history(3);
+        items[2]["content"] = json!(format!(
+            "{}\nneedle one\nNeedle two",
+            "tool result ".repeat(40)
+        ));
+        let projection = project(&projector, requested(&items, 0));
+        let call = json!({"ref_id": ref_ids(&projection)[0].to_string(), "grep_pattern": "needle"})
+            .to_string();
+        let limits = RecallLimits::default();
+
+        assert_eq!(
+            projector.answer_recall(&OWNER, projection.branch, &call, 1, &limits),
+            "[ctx-reap recall: 1 matching line]\n2: needle one\n"
+        );
+        assert_eq!(
+            projector.answer_recall(&OWNER, BranchId(99), &call, 1, &limits),
+            Recall::UNAVAILABLE
+        );
+    }
+
+    #[test]
+    fn restores_a_turn_once_the_history_holds_its_delivered_message() {
+        let projector = projector(1, u64::MAX);
+        let mut items = history(1);
+        items.push(json!({"role": "user", "content": "find it"}));
+        let first = project(&projector, request(&items));
+        let full = json!({"role": "assistant", "tool_calls": [
+            {"id": "a", "function": {"name": "shell", "arguments": "{}"}},
+            {"id": "r", "function": {"name": "ctx_reap_recall", "arguments": "{}"}}
+        ]});
+        let internal = vec![
+            full,
+            json!({"role": "tool", "tool_call_id": "r", "content": "recalled"}),
+        ];
+        let delivered = json!({"role": "assistant", "refusal": null, "tool_calls": [
+            {"id": "a", "type": "function", "function": {"name": "shell", "arguments": "{}"}}
+        ]});
+        projector
+            .record_turn(first.branch, items.len(), &delivered, internal.clone())
+            .unwrap();
+
+        let pending = project(&projector, request(&items));
+        assert_eq!(pending.items, items);
+
+        let mut answered = items.clone();
+        answered.push(json!({"role": "assistant", "tool_calls": [
+            {"id": "a", "type": "function", "function": {"name": "shell", "arguments": "{}"}}
+        ]}));
+        answered.push(json!({"role": "tool", "tool_call_id": "a", "content": "ok"}));
+        let restored = project(&projector, request(&answered));
+        assert_eq!(restored.branch, first.branch);
+        assert_eq!(restored.items[..items.len()], items[..]);
+        assert_eq!(restored.items[items.len()..items.len() + 2], internal[..]);
+        assert_eq!(restored.items[items.len() + 2], answered[items.len() + 1]);
+
+        let mut edited = answered.clone();
+        edited[items.len() + 1]["content"] = json!("changed");
+        let fork = project(&projector, request(&edited));
+        assert_ne!(fork.branch, first.branch);
+        assert_eq!(fork.items[items.len()..items.len() + 2], internal[..]);
+    }
+
+    #[test]
+    fn a_retry_that_replaces_the_delivered_message_discards_its_turn() {
+        let projector = projector(1, u64::MAX);
+        let items = vec![json!({"role": "user", "content": "hi"})];
+        let first = project(&projector, request(&items));
+        let delivered = json!({"role": "assistant", "content": "first try"});
+        projector
+            .record_turn(
+                first.branch,
+                1,
+                &delivered,
+                vec![json!({"role": "assistant", "content": "internal"})],
+            )
+            .unwrap();
+
+        let mut retried = items.clone();
+        retried.push(json!({"role": "assistant", "content": "second try"}));
+        retried.push(json!({"role": "user", "content": "next"}));
+        let projection = project(&projector, request(&retried));
+
+        assert_eq!(projection.items, retried);
+        assert!(
+            projector
+                .store()
+                .branch(first.branch)
+                .unwrap()
+                .turns
+                .is_empty()
+        );
     }
 
     #[test]

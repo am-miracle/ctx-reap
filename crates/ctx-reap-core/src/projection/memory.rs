@@ -4,7 +4,8 @@ use std::time::SystemTime;
 
 use super::{
     ArchiveEntry, Boundary, Branch, BranchId, Digest, Epoch, Expired, Match, NewBranch, Override,
-    Owner, ProjectionStore, RefId, StoreError, check_archive, check_boundaries, check_overrides,
+    Owner, ProjectionStore, RefId, StoreError, Turn, check_archive, check_boundaries,
+    check_overrides,
 };
 
 #[derive(Debug, Default)]
@@ -84,6 +85,7 @@ impl ProjectionStore for MemoryProjectionStore {
                 chain: branch.chain,
                 epoch,
                 boundaries: branch.boundaries,
+                turns: branch.turns,
                 definitions: branch.definitions,
                 last_used: branch.created,
                 calibration: branch.calibration,
@@ -170,6 +172,23 @@ impl ProjectionStore for MemoryProjectionStore {
             return Ok(true);
         }
         Ok(false)
+    }
+
+    fn record_turn(&self, id: BranchId, turn: Turn) -> Result<(), StoreError> {
+        let mut state = self.state();
+        let turns = &mut state.branch_mut(id)?.turns;
+        turns.retain(|t| (t.position, t.key) != (turn.position, turn.key));
+        turns.push(turn);
+        turns.sort_by_key(|t| (t.position, t.key));
+        Ok(())
+    }
+
+    fn discard_turns(&self, id: BranchId, turns: &[(usize, Digest)]) -> Result<(), StoreError> {
+        self.state()
+            .branch_mut(id)?
+            .turns
+            .retain(|t| !turns.contains(&(t.position, t.key)));
+        Ok(())
     }
 
     fn touch(&self, id: BranchId, definitions: Digest, at: SystemTime) -> Result<(), StoreError> {

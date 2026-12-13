@@ -5,7 +5,8 @@ use std::time::{Duration, SystemTime};
 
 use ctx_reap_core::projection::{
     ArchiveEntry, Boundary, Branch, BranchId, Digest, Epoch, Expired, Match, NewBranch, Override,
-    Owner, ProjectionStore, RefId, StoreError, check_archive, check_boundaries, check_overrides,
+    Owner, ProjectionStore, RefId, StoreError, Turn, check_archive, check_boundaries,
+    check_overrides,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use sha2::{Digest as _, Sha256};
@@ -52,11 +53,22 @@ ALTER TABLE overrides ADD COLUMN archived BLOB;
 CREATE INDEX overrides_archived ON overrides (archived) WHERE archived IS NOT NULL;
 ";
 
+const TURNS: &str = "
+CREATE TABLE turns (
+    branch INTEGER NOT NULL REFERENCES branches (id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    key BLOB NOT NULL,
+    messages TEXT NOT NULL,
+    PRIMARY KEY (branch, position, key)
+) WITHOUT ROWID;
+";
+
 /// the schema version is the number of migrations applied
 const MIGRATIONS: &[&str] = &[
     SCHEMA_V1,
     "ALTER TABLE branches ADD COLUMN calibration REAL;",
     ARCHIVE,
+    TURNS,
 ];
 
 pub struct SqliteProjectionStore {
@@ -212,6 +224,9 @@ impl ProjectionStore for SqliteProjectionStore {
             for boundary in &branch.boundaries {
                 insert_overrides(tx, id, boundary.epoch, &boundary.overrides)?;
             }
+            for turn in &branch.turns {
+                insert_turn(tx, id, turn)?;
+            }
             Ok(BranchId(id as u64))
         })
     }
@@ -342,6 +357,30 @@ impl ProjectionStore for SqliteProjectionStore {
                 )
                 .sql()?;
             Ok(deleted > 0)
+        })
+    }
+
+    fn record_turn(&self, id: BranchId, turn: Turn) -> Result<(), StoreError> {
+        self.transaction(TransactionBehavior::Immediate, |tx| {
+            require_branch(tx, id)?;
+            insert_turn(tx, row_id(id), &turn)
+        })
+    }
+
+    fn discard_turns(&self, id: BranchId, turns: &[(usize, Digest)]) -> Result<(), StoreError> {
+        self.transaction(TransactionBehavior::Immediate, |tx| {
+            require_branch(tx, id)?;
+            let mut delete = tx
+                .prepare_cached(
+                    "DELETE FROM turns WHERE branch = ?1 AND position = ?2 AND key = ?3",
+                )
+                .sql()?;
+            for (position, key) in turns {
+                delete
+                    .execute(params![row_id(id), *position as i64, &key.0[..]])
+                    .sql()?;
+            }
+            Ok(())
         })
     }
 
@@ -486,6 +525,52 @@ fn insert_overrides(
     Ok(())
 }
 
+fn require_branch(tx: &Transaction, id: BranchId) -> Result<(), StoreError> {
+    tx.query_row("SELECT 1 FROM branches WHERE id = ?1", [row_id(id)], |_| {
+        Ok(())
+    })
+    .optional()
+    .sql()?
+    .ok_or(StoreError::UnknownBranch(id))
+}
+
+fn insert_turn(tx: &Transaction, id: i64, turn: &Turn) -> Result<(), StoreError> {
+    let messages = serde_json::to_string(&turn.messages).map_err(backend)?;
+    tx.prepare_cached(
+        "INSERT OR REPLACE INTO turns (branch, position, key, messages) VALUES (?1, ?2, ?3, ?4)",
+    )
+    .sql()?
+    .execute(params![id, turn.position as i64, &turn.key.0[..], messages])
+    .sql()?;
+    Ok(())
+}
+
+fn load_turns(tx: &Transaction, id: i64) -> Result<Vec<Turn>, StoreError> {
+    let mut select = tx
+        .prepare_cached(
+            "SELECT position, key, messages FROM turns WHERE branch = ?1 ORDER BY position, key",
+        )
+        .sql()?;
+    let rows = select
+        .query_map([id], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, Vec<u8>>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })
+        .sql()?;
+    rows.map(|row| {
+        let (position, key, messages) = row.sql()?;
+        Ok(Turn {
+            position: position as usize,
+            key: Digest(bytes(key)?),
+            messages: serde_json::from_str(&messages).map_err(backend)?,
+        })
+    })
+    .collect()
+}
+
 fn load_chain(tx: &Transaction, id: i64) -> Result<Vec<Digest>, StoreError> {
     let mut select = tx
         .prepare_cached("SELECT digest FROM chain WHERE branch = ?1 ORDER BY position")
@@ -557,6 +642,7 @@ fn load_branch(tx: &Transaction, id: i64) -> Result<Branch, StoreError> {
         chain: load_chain(tx, id)?,
         epoch: Epoch(epoch as u64),
         boundaries,
+        turns: load_turns(tx, id)?,
         definitions: Digest(bytes(definitions)?),
         last_used: time(last_used),
         calibration,
@@ -670,6 +756,17 @@ mod tests {
             )
             .unwrap();
 
+        store
+            .record_turn(
+                id,
+                Turn {
+                    position: 2,
+                    key: chain[1],
+                    messages: vec![json!({"role": "assistant"})],
+                },
+            )
+            .unwrap();
+
         assert_eq!(
             store.expire(at(2)).unwrap(),
             Expired {
@@ -679,7 +776,7 @@ mod tests {
         );
 
         let raw = Connection::open(&path).unwrap();
-        for table in ["branches", "chain", "overrides", "archive"] {
+        for table in ["branches", "chain", "overrides", "archive", "turns"] {
             let rows: i64 = raw
                 .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
                     row.get(0)
