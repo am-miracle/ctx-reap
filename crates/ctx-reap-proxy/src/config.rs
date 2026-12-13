@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use ctx_reap_core::projection::AdvancePolicy;
+use ctx_reap_core::recall::RecallLimits;
 
 use serde::Deserialize;
 use url::Url;
@@ -41,6 +42,12 @@ pub struct Epochs {
     pub database_path: Option<PathBuf>,
     /// keeps each output a receipt replaces in the database
     pub archive_outputs: bool,
+    /// offers the ctx_reap_recall tool; requires archive_outputs
+    pub recall_tool: bool,
+    pub recall_max_scan_bytes: usize,
+    pub recall_max_lines: usize,
+    pub recall_max_result_tokens: usize,
+    pub recall_max_rounds: usize,
     /// zero keeps branches forever
     pub retain_branches_secs: u64,
     pub high_watermark_tokens: u64,
@@ -73,10 +80,16 @@ impl Default for Collection {
 
 impl Default for Epochs {
     fn default() -> Self {
+        let limits = RecallLimits::default();
         Self {
             owner_key_path: None,
             database_path: None,
             archive_outputs: false,
+            recall_tool: false,
+            recall_max_scan_bytes: limits.max_scan_bytes,
+            recall_max_lines: limits.max_lines,
+            recall_max_result_tokens: limits.max_result_tokens,
+            recall_max_rounds: limits.max_rounds,
             retain_branches_secs: 7 * 24 * 60 * 60,
             high_watermark_tokens: 100_000,
             low_watermark_tokens: 60_000,
@@ -88,6 +101,9 @@ impl Default for Epochs {
 
 impl Epochs {
     pub fn policy(&self) -> Result<AdvancePolicy, &'static str> {
+        if self.recall_tool && !self.archive_outputs {
+            return Err("recall_tool requires archive_outputs");
+        }
         if self.low_watermark_tokens > self.high_watermark_tokens {
             return Err("low_watermark_tokens must not exceed high_watermark_tokens");
         }
@@ -109,6 +125,15 @@ impl Epochs {
 
     pub fn database_path(&self) -> Result<PathBuf, &'static str> {
         state_path(self.database_path.as_ref(), "projections.sqlite3")
+    }
+
+    pub fn recall_limits(&self) -> RecallLimits {
+        RecallLimits {
+            max_scan_bytes: self.recall_max_scan_bytes,
+            max_lines: self.recall_max_lines,
+            max_result_tokens: self.recall_max_result_tokens,
+            max_rounds: self.recall_max_rounds,
+        }
     }
 
     pub fn branch_retention(&self) -> Option<Duration> {

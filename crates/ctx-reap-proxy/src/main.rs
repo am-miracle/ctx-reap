@@ -1,4 +1,5 @@
 mod config;
+mod intercept;
 mod usage;
 
 use std::{
@@ -22,6 +23,7 @@ use ctx_reap_core::{
         BranchId, Digest, Epoch, EpochRequest, Expired, Owner, OwnerKey, ProjectionStore,
         Projector, StoreError, estimate_tokens,
     },
+    recall::{RecallLimits, offer_recall},
 };
 use ctx_reap_store::SqliteProjectionStore;
 use futures_util::StreamExt;
@@ -50,6 +52,8 @@ enum Collection {
 struct Epochs {
     projector: Projector<Box<dyn ProjectionStore + Send + Sync>>,
     owner_key: OwnerKey,
+    recall: bool,
+    limits: RecallLimits,
 }
 
 #[derive(Default)]
@@ -57,6 +61,14 @@ struct Report {
     projected: Option<Projected>,
     receipts: usize,
     omitted_bytes: usize,
+    recalling: Option<Recalling>,
+}
+
+/// a projected request that offers the recall tool
+struct Recalling {
+    owner: Owner,
+    position: usize,
+    payload: Value,
 }
 
 #[derive(Clone, Copy)]
@@ -110,6 +122,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 projector: Projector::new(store, policy, advance)
                     .archive_outputs(epochs.archive_outputs),
                 owner_key,
+                recall: epochs.recall_tool,
+                limits: epochs.recall_limits(),
             });
             if let Some(retention) = epochs.branch_retention() {
                 spawn_expiry(Arc::clone(&state), retention);
@@ -192,6 +206,7 @@ async fn forward(
         .filter(|_| !headers.contains_key(header::CONTENT_ENCODING));
     let mut report: Option<Report> = None;
     let mut calibrating = None;
+    let mut recalling = None;
     let body = match (&proxy.collection, protocol) {
         (Collection::ClosedExchanges(policy), Some(protocol)) => {
             let bytes = match buffer(body, &mut headers, proxy.max_request_bytes).await {
@@ -242,15 +257,17 @@ async fn forward(
                 calibrating = Some((Arc::clone(epochs), projected));
             }
             report = result;
+            recalling = report.as_mut().and_then(|report| report.recalling.take());
             reqwest::Body::from(bytes)
         }
         _ if body.size_hint().exact() == Some(0) => reqwest::Body::from(Bytes::new()),
         _ => reqwest::Body::wrap_stream(body.into_data_stream()),
     };
 
+    let continuation_headers = recalling.as_ref().map(|_| headers.clone());
     let upstream = match proxy
         .client
-        .request(method, url)
+        .request(method, url.clone())
         .headers(headers)
         .body(body)
         .send()
@@ -283,11 +300,26 @@ async fn forward(
             );
         }
     }
+    let readable = status.is_success() && !headers.contains_key(header::CONTENT_ENCODING);
+    if let (Some(recalling), Some(continuation_headers), Some((epochs, projected))) =
+        (recalling, continuation_headers, &calibrating)
+        && readable
+    {
+        let session = intercept::Session {
+            client: proxy.client.clone(),
+            url,
+            headers: continuation_headers,
+            epochs: Arc::clone(epochs),
+            projected: *projected,
+            owner: recalling.owner,
+            position: recalling.position,
+            payload: recalling.payload,
+        };
+        return session.respond(upstream, headers).await;
+    }
     let stream = upstream.bytes_stream();
     let body = match calibrating {
-        Some((epochs, projected))
-            if status.is_success() && !headers.contains_key(header::CONTENT_ENCODING) =>
-        {
+        Some((epochs, projected)) if readable => {
             let event_stream = headers
                 .get(header::CONTENT_TYPE)
                 .and_then(|value| value.to_str().ok())
@@ -376,6 +408,7 @@ fn compact_body(bytes: Bytes, protocol: Protocol, policy: Policy) -> (Bytes, Opt
         projected: None,
         receipts: compaction.receipts,
         omitted_bytes: compaction.omitted_bytes,
+        recalling: None,
     };
     if compaction.receipts == 0 {
         return (bytes, Some(report));
@@ -402,8 +435,17 @@ async fn project_body(
 
     // hashing and projecting a large history is CPU-bound and runs under the projector lock
     let joined = tokio::task::spawn_blocking(move || {
-        let definitions = Digest::of_definitions(&payload);
         let mut payload = payload;
+        // offered from a branch's first request, so the tools section never changes
+        // when receipts appear
+        // recall calls are intercepted only in Chat Completions responses
+        let offered = epochs.recall
+            && protocol == Protocol::ChatCompletions
+            && offer_recall(&mut payload, protocol);
+        let definitions = Digest::of_definitions(&payload);
+        let position = payload[protocol.items_field()]
+            .as_array()
+            .map_or(0, Vec::len);
         let items = payload[protocol.items_field()].take();
         let overhead_tokens = estimate_tokens(std::slice::from_ref(&payload));
         let result = epochs.projector.project(&EpochRequest {
@@ -416,14 +458,16 @@ async fn project_body(
             now: SystemTime::now(),
         });
         payload[protocol.items_field()] = items;
-        (payload, result)
+        (payload, offered, position, result)
     })
     .await;
 
-    let (mut payload, projection) = match joined {
-        Ok((payload, Ok(Some(projection)))) => (payload, projection),
-        Ok((_, Ok(None))) => return (bytes, None),
-        Ok((_, Err(err))) => {
+    let (mut payload, offered, position, projection) = match joined {
+        Ok((payload, offered, position, Ok(Some(projection)))) => {
+            (payload, offered, position, projection)
+        }
+        Ok((_, _, _, Ok(None))) => return (bytes, None),
+        Ok((_, _, _, Err(err))) => {
             tracing::warn!(route, %err, "projection store failed; forwarding the original history");
             return (bytes, None);
         }
@@ -452,7 +496,7 @@ async fn project_body(
             "advanced epoch"
         );
     }
-    let report = Report {
+    let mut report = Report {
         projected: Some(Projected {
             branch: projection.branch,
             epoch: projection.epoch,
@@ -461,12 +505,21 @@ async fn project_body(
         }),
         receipts: projection.receipts,
         omitted_bytes: projection.omitted_bytes,
+        recalling: None,
     };
-    if projection.receipts == 0 {
+    if projection.receipts == 0 && projection.restored == 0 && !offered {
         return (bytes, Some(report));
     }
     payload[protocol.items_field()] = Value::Array(projection.items);
-    (Bytes::from(payload.to_string()), Some(report))
+    let bytes = Bytes::from(payload.to_string());
+    if offered {
+        report.recalling = Some(Recalling {
+            owner,
+            position,
+            payload,
+        });
+    }
+    (bytes, Some(report))
 }
 
 fn error(status: StatusCode, message: &str) -> Response {
@@ -503,11 +556,13 @@ fn strip_hop_headers(headers: &mut HeaderMap) {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
     use std::sync::Mutex;
 
     use ctx_reap_core::projection::{
         AdvancePolicy, MemoryProjectionStore, Recall, RefId, digest_chain,
     };
+    use ctx_reap_core::recall::{RECALL_TOOL, recall_tool};
 
     use super::*;
 
@@ -566,6 +621,15 @@ mod tests {
                 }
             }
         });
+        let (proxy, epochs) = proxy_over(store, upstream, RecallLimits::default()).await;
+        (proxy, captured, epochs)
+    }
+
+    async fn proxy_over(
+        store: Box<dyn ProjectionStore + Send + Sync>,
+        upstream: Router,
+        limits: RecallLimits,
+    ) -> (String, Arc<Epochs>) {
         let projector = Projector::new(
             store,
             Policy {
@@ -583,6 +647,8 @@ mod tests {
         let epochs = Arc::new(Epochs {
             projector,
             owner_key: OwnerKey::from_bytes([0; 32]),
+            recall: true,
+            limits,
         });
         let proxy = Proxy {
             client: Client::new(),
@@ -590,7 +656,169 @@ mod tests {
             max_request_bytes: 1 << 20,
             collection: Collection::Epochs(Arc::clone(&epochs)),
         };
-        (serve(app(proxy)).await, captured, epochs)
+        (serve(app(proxy)).await, epochs)
+    }
+
+    enum Reply {
+        Json(Value),
+        Events(Vec<Value>),
+        /// an event stream that only sends keep-alives and sets the flag once dropped
+        Hang(Arc<std::sync::atomic::AtomicBool>),
+    }
+
+    struct SetOnDrop(Arc<std::sync::atomic::AtomicBool>);
+
+    impl Drop for SetOnDrop {
+        fn drop(&mut self) {
+            self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    #[derive(Clone, Default)]
+    struct Upstream {
+        script: Arc<Mutex<std::collections::VecDeque<Reply>>>,
+        bodies: Arc<Mutex<Vec<Value>>>,
+    }
+
+    impl Upstream {
+        fn then(&self, reply: Reply) -> &Self {
+            self.script.lock().unwrap().push_back(reply);
+            self
+        }
+
+        fn body(&self, n: usize) -> Value {
+            self.bodies.lock().unwrap()[n].clone()
+        }
+
+        fn count(&self) -> usize {
+            self.bodies.lock().unwrap().len()
+        }
+
+        fn last(&self) -> Value {
+            self.bodies.lock().unwrap().last().unwrap().clone()
+        }
+
+        async fn wait_for(&self, count: usize) {
+            for _ in 0..200 {
+                if self.count() >= count {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            panic!("upstream saw {} requests, expected {count}", self.count());
+        }
+    }
+
+    /// answers each upstream request with the next scripted reply and records its body
+    async fn scripted_proxy(limits: RecallLimits) -> (String, Upstream) {
+        let upstream = Upstream::default();
+        let handle = upstream.clone();
+        let router = Router::new().fallback(move |body: Bytes| {
+            let upstream = handle.clone();
+            async move {
+                upstream
+                    .bodies
+                    .lock()
+                    .unwrap()
+                    .push(serde_json::from_slice::<Value>(&body).unwrap());
+                let reply = upstream.script.lock().unwrap().pop_front();
+                match reply.expect("unscripted upstream request") {
+                    Reply::Json(body) => axum::Json(body).into_response(),
+                    Reply::Events(chunks) => {
+                        let mut events: String = chunks
+                            .iter()
+                            .map(|chunk| format!("data: {chunk}\r\n\r\n"))
+                            .collect();
+                        events.push_str("data: [DONE]\n\n");
+                        ([(header::CONTENT_TYPE, "text/event-stream")], events).into_response()
+                    }
+                    Reply::Hang(dropped) => {
+                        let guard = SetOnDrop(dropped);
+                        let pings = futures_util::stream::unfold(guard, |guard| async move {
+                            tokio::time::sleep(Duration::from_millis(10)).await;
+                            Some((
+                                Ok::<_, std::io::Error>(Bytes::from_static(b": ping\n\n")),
+                                guard,
+                            ))
+                        });
+                        (
+                            [(header::CONTENT_TYPE, "text/event-stream")],
+                            Body::from_stream(pings),
+                        )
+                            .into_response()
+                    }
+                }
+            }
+        });
+        let (proxy, _) = proxy_over(Box::new(MemoryProjectionStore::new()), router, limits).await;
+        (proxy, upstream)
+    }
+
+    fn completion(id: &str, message: Value, prompt_tokens: u64) -> Reply {
+        let finish = if message["tool_calls"].is_array() {
+            "tool_calls"
+        } else {
+            "stop"
+        };
+        Reply::Json(json!({
+            "id": id,
+            "object": "chat.completion",
+            "choices": [{"index": 0, "message": message, "finish_reason": finish}],
+            "usage": {"prompt_tokens": prompt_tokens, "completion_tokens": 1, "total_tokens": prompt_tokens + 1}
+        }))
+    }
+
+    fn tool_call(id: &str, name: &str, arguments: &str) -> Value {
+        json!({"id": id, "type": "function", "function": {"name": name, "arguments": arguments}})
+    }
+
+    fn recall_call(id: &str, ref_id: &RefId, pattern: &str) -> Value {
+        let arguments = json!({"ref_id": ref_id.to_string(), "grep_pattern": pattern});
+        tool_call(id, RECALL_TOOL, &arguments.to_string())
+    }
+
+    fn assistant(content: Option<&str>, calls: &[Value]) -> Value {
+        let mut message = json!({"role": "assistant", "content": content, "refusal": null});
+        if !calls.is_empty() {
+            message["tool_calls"] = json!(calls);
+        }
+        message
+    }
+
+    async fn chat(proxy: &str, body: &Value) -> Value {
+        let response = send(proxy, body, "Bearer a", "c1", None).await;
+        serde_json::from_slice(&response.bytes().await.unwrap()).unwrap()
+    }
+
+    /// history(3) after an advance that archived its first two tool outputs, and their refs
+    async fn archived_history(proxy: &str, upstream: &Upstream) -> (Value, Vec<RefId>) {
+        upstream.then(completion("c0", assistant(Some("ok"), &[]), 10));
+        send(proxy, &history(3), "Bearer a", "c1", Some("0"))
+            .await
+            .bytes()
+            .await
+            .unwrap();
+        let refs = receipt_refs(&upstream.body(0)["messages"]);
+        assert_eq!(refs.len(), 2);
+        let mut body = history(3);
+        let messages = body["messages"].as_array_mut().unwrap();
+        messages.push(json!({"role": "assistant", "content": "ok"}));
+        messages.push(json!({"role": "user", "content": "what did call_0 return?"}));
+        (body, refs)
+    }
+
+    fn push(body: &Value, messages: &[Value]) -> Value {
+        let mut body = body.clone();
+        body["messages"]
+            .as_array_mut()
+            .unwrap()
+            .extend_from_slice(messages);
+        body
+    }
+
+    fn tail(body: &Value, n: usize) -> Vec<Value> {
+        let messages = body["messages"].as_array().unwrap();
+        messages[messages.len() - n..].to_vec()
     }
 
     fn receipt_refs(messages: &Value) -> Vec<RefId> {
@@ -681,7 +909,7 @@ mod tests {
             assert_eq!(reported(&other, "x-ctx-reap-epoch"), "0");
             assert_eq!(reported(&other, "x-ctx-reap-receipts"), "0");
         }
-        assert_eq!(upstream(3).1, history(4));
+        assert_eq!(upstream(3).1["messages"], history(4)["messages"]);
     }
 
     #[tokio::test]
@@ -785,7 +1013,7 @@ mod tests {
         assert_eq!(failed.status(), StatusCode::OK);
         assert_eq!(reported(&failed, "x-ctx-reap-epoch"), "0");
         assert_eq!(reported(&failed, "x-ctx-reap-receipts"), "0");
-        assert_eq!(forwarded(0), history(3));
+        assert_eq!(forwarded(0)["messages"], history(3)["messages"]);
 
         sql("DROP TRIGGER fail_archive;");
         let committed = send(&proxy, &history(3), "Bearer a", "c1", Some("0")).await;
@@ -795,6 +1023,792 @@ mod tests {
         let retried = send(&proxy, &history(3), "Bearer a", "c1", Some("0")).await;
         assert_eq!(reported(&retried, "x-ctx-reap-epoch"), "1");
         assert_eq!(forwarded(2), forwarded(1));
+    }
+
+    #[tokio::test]
+    async fn offers_recall_after_the_callers_tools_from_the_first_request() {
+        let (proxy, captured) = epoch_proxy().await;
+        let forwarded = |n: usize| captured.lock().unwrap()[n].1.clone();
+        let shell = json!({"type": "function", "function": {"name": "shell"}});
+        let with = |mut body: Value, fields: Value| {
+            for (key, value) in fields.as_object().unwrap() {
+                body[key] = value.clone();
+            }
+            body
+        };
+        let tools = json!({"tools": [shell]});
+
+        let first = send(
+            &proxy,
+            &with(history(3), tools.clone()),
+            "Bearer a",
+            "c1",
+            None,
+        )
+        .await;
+        assert_eq!(reported(&first, "x-ctx-reap-receipts"), "0");
+        let offered = json!([shell, recall_tool(Protocol::ChatCompletions)]);
+        assert_eq!(forwarded(0)["tools"], offered);
+
+        let advanced = with(history(4), tools.clone());
+        send(&proxy, &advanced, "Bearer a", "c1", Some("0")).await;
+        assert_eq!(forwarded(1)["tools"], offered);
+        assert!(
+            serde_json::to_string(&forwarded(1))
+                .unwrap()
+                .starts_with(r#"{"model":"m","messages":"#)
+        );
+
+        for skipped in [
+            with(history(4), json!({"n": 2, "tools": [shell]})),
+            with(
+                history(4),
+                json!({"tools": [shell, {"type": "function", "function": {"name": RECALL_TOOL}}]}),
+            ),
+        ] {
+            send(&proxy, &skipped, "Bearer b", "c1", None).await;
+            let n = captured.lock().unwrap().len() - 1;
+            assert_eq!(forwarded(n)["tools"], skipped["tools"]);
+        }
+    }
+
+    #[tokio::test]
+    async fn answers_a_recall_only_round_locally_and_restores_it_later() {
+        let (proxy, upstream) = scripted_proxy(RecallLimits::default()).await;
+        let (body, refs) = archived_history(&proxy, &upstream).await;
+        let calls = [
+            recall_call("r1", &refs[0], "tool result"),
+            recall_call("r2", &RefId([0; 16]), "x"),
+        ];
+        let answer = "It returned tool results.";
+        upstream
+            .then(completion("c1", assistant(Some(""), &calls), 100))
+            .then(completion("c2", assistant(Some(answer), &[]), 300));
+
+        let response = chat(&proxy, &body).await;
+
+        assert_eq!(response["id"], "c1");
+        assert_eq!(response["choices"][0]["message"]["content"], answer);
+        assert_eq!(response["choices"][0]["finish_reason"], "stop");
+        assert_eq!(
+            response["usage"],
+            json!({"prompt_tokens": 400, "completion_tokens": 2, "total_tokens": 402})
+        );
+        let continuation = upstream.body(2);
+        let answered = tail(&continuation, 3);
+        assert_eq!(answered[0]["tool_calls"], json!(calls));
+        assert_eq!(answered[1]["tool_call_id"], "r1");
+        let recalled = answered[1]["content"].as_str().unwrap();
+        assert!(recalled.starts_with("[ctx-reap recall: 1 matching line]\n1: tool result"));
+        assert_eq!(answered[2]["content"], Recall::UNAVAILABLE);
+        assert_eq!(
+            continuation["messages"].as_array().unwrap().len(),
+            upstream.body(1)["messages"].as_array().unwrap().len() + 3
+        );
+        assert!(continuation.get("tool_choice").is_none());
+
+        upstream.then(completion("c3", assistant(Some("bye"), &[]), 10));
+        let next = push(
+            &body,
+            &[
+                json!({"role": "assistant", "content": answer}),
+                json!({"role": "user", "content": "thanks"}),
+            ],
+        );
+        chat(&proxy, &next).await;
+        let restored = tail(&upstream.body(3), 5);
+        assert_eq!(restored[..3], answered[..]);
+        assert_eq!(restored[3]["content"], answer);
+        assert_eq!(restored[4]["content"], "thanks");
+    }
+
+    #[tokio::test]
+    async fn strips_recall_from_a_mixed_round_and_restores_it_with_the_callers_results() {
+        let (proxy, upstream) = scripted_proxy(RecallLimits::default()).await;
+        let (body, refs) = archived_history(&proxy, &upstream).await;
+        let shell = tool_call("a", "shell", r#"{"cmd":"ls"}"#);
+        let recall = recall_call("r", &refs[1], "tool");
+        upstream.then(completion(
+            "c1",
+            assistant(Some("Checking."), &[shell.clone(), recall.clone()]),
+            100,
+        ));
+
+        let response = chat(&proxy, &body).await;
+
+        assert_eq!(upstream.count(), 2);
+        assert_eq!(response["choices"][0]["finish_reason"], "tool_calls");
+        let delivered = &response["choices"][0]["message"];
+        assert_eq!(delivered["tool_calls"], json!([shell]));
+        assert_eq!(delivered["content"], "Checking.");
+
+        upstream.then(completion("c2", assistant(Some("done"), &[]), 10));
+        let rebuilt = json!({"role": "assistant", "content": "Checking.", "tool_calls": [shell]});
+        let result = json!({"role": "tool", "tool_call_id": "a", "content": "files"});
+        chat(&proxy, &push(&body, &[rebuilt, result.clone()])).await;
+        let restored = tail(&upstream.body(2), 3);
+        assert_eq!(restored[0]["tool_calls"], json!([shell, recall]));
+        assert_eq!(restored[1]["tool_call_id"], "r");
+        assert!(
+            restored[1]["content"]
+                .as_str()
+                .unwrap()
+                .contains("tool result")
+        );
+        assert_eq!(restored[2], result);
+    }
+
+    #[tokio::test]
+    async fn a_retry_that_replaces_the_delivered_message_drops_its_turn() {
+        let (proxy, upstream) = scripted_proxy(RecallLimits::default()).await;
+        let (body, refs) = archived_history(&proxy, &upstream).await;
+        let shell = tool_call("a", "shell", "{}");
+        upstream
+            .then(completion(
+                "c1",
+                assistant(None, &[shell.clone(), recall_call("r", &refs[0], "x")]),
+                100,
+            ))
+            .then(completion("c2", assistant(Some("Never mind."), &[]), 100))
+            .then(completion("c3", assistant(Some("ok"), &[]), 10));
+
+        chat(&proxy, &body).await;
+        let retried = chat(&proxy, &body).await;
+        assert_eq!(retried["choices"][0]["message"]["content"], "Never mind.");
+        let next = push(
+            &body,
+            &[
+                json!({"role": "assistant", "content": "Never mind."}),
+                json!({"role": "user", "content": "go on"}),
+            ],
+        );
+        chat(&proxy, &next).await;
+
+        assert_eq!(tail(&upstream.body(3), 2), tail(&next, 2));
+    }
+
+    #[tokio::test]
+    async fn spent_round_budget_forces_text_and_answers_further_recall_with_an_error() {
+        let limits = RecallLimits {
+            max_rounds: 1,
+            ..RecallLimits::default()
+        };
+        let (proxy, upstream) = scripted_proxy(limits).await;
+        let (body, refs) = archived_history(&proxy, &upstream).await;
+        upstream
+            .then(completion(
+                "c1",
+                assistant(None, &[recall_call("r1", &refs[0], "tool")]),
+                100,
+            ))
+            .then(completion(
+                "c2",
+                assistant(None, &[recall_call("r2", &refs[0], "tool")]),
+                100,
+            ));
+
+        let response = chat(&proxy, &body).await;
+
+        assert_eq!(upstream.count(), 3);
+        assert_eq!(upstream.body(2)["tool_choice"], "none");
+        let message = &response["choices"][0]["message"];
+        assert!(message.get("tool_calls").is_none());
+        assert_eq!(message["content"], "");
+        assert_eq!(response["choices"][0]["finish_reason"], "stop");
+
+        upstream.then(completion("c3", assistant(Some("ok"), &[]), 10));
+        let next = push(
+            &body,
+            &[
+                json!({"role": "assistant", "content": ""}),
+                json!({"role": "user", "content": "and?"}),
+            ],
+        );
+        chat(&proxy, &next).await;
+        let restored = tail(&upstream.body(3), 6);
+        assert_eq!(restored[3]["tool_calls"][0]["id"], "r2");
+        assert!(
+            restored[4]["content"]
+                .as_str()
+                .unwrap()
+                .contains("round limit")
+        );
+    }
+
+    #[tokio::test]
+    async fn streams_recall_rounds_as_one_response() {
+        let (proxy, upstream) = scripted_proxy(RecallLimits::default()).await;
+        let (body, refs) = archived_history(&proxy, &upstream).await;
+        let chunk = |id: &str, delta: Value, finish: Value| {
+            json!({"id": id, "object": "chat.completion.chunk", "created": 1, "model": "m",
+                   "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]})
+        };
+        let usage = |id: &str, prompt: u64, completion: u64| {
+            json!({"id": id, "object": "chat.completion.chunk", "created": 1, "model": "m",
+                   "choices": [], "usage": {"prompt_tokens": prompt, "completion_tokens": completion,
+                                            "total_tokens": prompt + completion}})
+        };
+        let first_args = recall_call("r1", &refs[0], "tool")["function"]["arguments"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let second_args = recall_call("r2", &refs[1], "tool")["function"]["arguments"].clone();
+        let (head, rest) = first_args.split_at(20);
+        upstream
+            .then(Reply::Events(vec![
+                chunk(
+                    "s1",
+                    json!({"role": "assistant", "content": ""}),
+                    Value::Null,
+                ),
+                chunk("s1", json!({"content": "Checking. "}), Value::Null),
+                chunk(
+                    "s1",
+                    json!({"tool_calls": [{"index": 0, "id": "r1", "type": "function",
+                    "function": {"name": RECALL_TOOL, "arguments": ""}}]}),
+                    Value::Null,
+                ),
+                chunk(
+                    "s1",
+                    json!({"tool_calls": [{"index": 0, "function": {"arguments": head}}]}),
+                    Value::Null,
+                ),
+                chunk(
+                    "s1",
+                    json!({"tool_calls": [{"index": 0, "function": {"arguments": rest}}]}),
+                    Value::Null,
+                ),
+                chunk("s1", json!({}), json!("tool_calls")),
+                usage("s1", 100, 5),
+            ]))
+            .then(Reply::Events(vec![
+                chunk(
+                    "s2",
+                    json!({"role": "assistant", "content": "Done."}),
+                    Value::Null,
+                ),
+                chunk(
+                    "s2",
+                    json!({"tool_calls": [{"index": 0, "id": "r2", "type": "function",
+                    "function": {"name": RECALL_TOOL, "arguments": second_args}}]}),
+                    Value::Null,
+                ),
+                chunk(
+                    "s2",
+                    json!({"tool_calls": [{"index": 1, "id": "x", "type": "function",
+                    "function": {"name": "shell", "arguments": ""}}]}),
+                    Value::Null,
+                ),
+                chunk(
+                    "s2",
+                    json!({"tool_calls": [{"index": 1, "function": {"arguments": "{}"}}]}),
+                    json!("tool_calls"),
+                ),
+                usage("s2", 300, 7),
+            ]));
+        let mut streamed = body.clone();
+        streamed["stream"] = json!(true);
+        streamed["stream_options"] = json!({"include_usage": true});
+
+        let response = send(&proxy, &streamed, "Bearer a", "c1", None).await;
+        assert_eq!(
+            response.headers()[header::CONTENT_TYPE],
+            "text/event-stream"
+        );
+        let text = String::from_utf8(response.bytes().await.unwrap().to_vec()).unwrap();
+
+        assert!(!text.contains(RECALL_TOOL));
+        let events: Vec<_> = text
+            .split("\n\n")
+            .filter(|event| !event.is_empty())
+            .map(|event| event.strip_prefix("data: ").unwrap())
+            .collect();
+        assert_eq!(events.last(), Some(&"[DONE]"));
+        let chunks: Vec<Value> = events[..events.len() - 1]
+            .iter()
+            .map(|event| serde_json::from_str(event).unwrap())
+            .collect();
+        assert!(chunks.iter().all(|chunk| chunk["id"] == "s1"));
+        let deltas: Vec<_> = chunks
+            .iter()
+            .filter_map(|chunk| chunk["choices"].get(0))
+            .map(|choice| &choice["delta"])
+            .collect();
+        let content: String = deltas
+            .iter()
+            .filter_map(|d| d["content"].as_str())
+            .collect();
+        assert_eq!(content, "Checking. Done.");
+        assert_eq!(deltas.iter().filter(|d| d.get("role").is_some()).count(), 1);
+        let parts: Vec<_> = deltas
+            .iter()
+            .filter_map(|d| d["tool_calls"].as_array())
+            .flatten()
+            .collect();
+        assert!(parts.iter().all(|part| part["index"] == 0));
+        assert_eq!(parts[0]["id"], "x");
+        assert_eq!(parts[0]["function"]["name"], "shell");
+        let arguments: String = parts
+            .iter()
+            .filter_map(|part| part["function"]["arguments"].as_str())
+            .collect();
+        assert_eq!(arguments, "{}");
+        let finishes: Vec<_> = chunks
+            .iter()
+            .filter_map(|chunk| chunk["choices"].get(0))
+            .filter(|choice| !choice["finish_reason"].is_null())
+            .collect();
+        assert_eq!(finishes.len(), 1);
+        assert_eq!(finishes[0]["finish_reason"], "tool_calls");
+        let usages: Vec<_> = chunks.iter().filter(|c| c.get("usage").is_some()).collect();
+        assert_eq!(usages.len(), 1);
+        assert_eq!(
+            usages[0]["usage"],
+            json!({"prompt_tokens": 400, "completion_tokens": 12, "total_tokens": 412})
+        );
+        assert_eq!(chunks.last(), Some(usages[0]));
+
+        let continuation = upstream.body(2);
+        assert_eq!(continuation["stream"], true);
+        let round = tail(&continuation, 2);
+        assert_eq!(round[0]["content"], "Checking. ");
+        assert_eq!(
+            round[0]["tool_calls"][0]["function"]["arguments"],
+            first_args
+        );
+        assert!(
+            round[1]["content"]
+                .as_str()
+                .unwrap()
+                .starts_with("[ctx-reap recall: 1 matching line]")
+        );
+
+        upstream.then(completion("c3", assistant(Some("ok"), &[]), 10));
+        let rebuilt = json!({"role": "assistant", "content": "Checking. Done.",
+            "tool_calls": [tool_call("x", "shell", "{}")]});
+        let result = json!({"role": "tool", "tool_call_id": "x", "content": "files"});
+        chat(&proxy, &push(&body, &[rebuilt, result.clone()])).await;
+        let restored = tail(&upstream.body(3), 5);
+        assert_eq!(restored[..2], round[..]);
+        assert_eq!(restored[2]["content"], "Done.");
+        let ids: Vec<_> = restored[2]["tool_calls"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|call| call["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, ["r2", "x"]);
+        assert_eq!(restored[3]["tool_call_id"], "r2");
+        assert_eq!(restored[4], result);
+    }
+
+    fn chunk(id: &str, delta: Value, finish: Value) -> Value {
+        json!({"id": id, "object": "chat.completion.chunk", "created": 1, "model": "m",
+               "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]})
+    }
+
+    fn streamed(index: usize, mut call: Value) -> Value {
+        call["index"] = json!(index);
+        call
+    }
+
+    fn streaming(body: &Value) -> Value {
+        let mut body = body.clone();
+        body["stream"] = json!(true);
+        body
+    }
+
+    async fn events(response: reqwest::Response) -> Vec<String> {
+        let text = String::from_utf8(response.bytes().await.unwrap().to_vec()).unwrap();
+        text.split("\n\n")
+            .filter(|event| !event.is_empty())
+            .map(|event| event.strip_prefix("data: ").unwrap().to_owned())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_client_hanging_up_during_a_continuation_drops_the_upstream_request() {
+        let (proxy, upstream) = scripted_proxy(RecallLimits::default()).await;
+        let (body, refs) = archived_history(&proxy, &upstream).await;
+        let dropped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        upstream
+            .then(Reply::Events(vec![
+                chunk(
+                    "s1",
+                    json!({"role": "assistant", "content": "Checking. "}),
+                    Value::Null,
+                ),
+                chunk(
+                    "s1",
+                    json!({"tool_calls": [streamed(0, recall_call("r1", &refs[0], "tool"))]}),
+                    json!("tool_calls"),
+                ),
+            ]))
+            .then(Reply::Hang(Arc::clone(&dropped)));
+
+        let mut response = send(&proxy, &streaming(&body), "Bearer a", "c1", None).await;
+        let first = response.chunk().await.unwrap().unwrap();
+        assert!(String::from_utf8_lossy(&first).contains("Checking. "));
+        upstream.wait_for(3).await;
+        assert!(!dropped_within(&dropped, Duration::from_millis(50)).await);
+
+        drop(response);
+
+        assert!(
+            dropped_within(&dropped, Duration::from_secs(2)).await,
+            "the continuation kept running after the client hung up"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_streamed_call_whose_name_never_arrives_reaches_the_client_at_the_end_of_the_round() {
+        let (proxy, upstream) = scripted_proxy(RecallLimits::default()).await;
+        let (body, _) = archived_history(&proxy, &upstream).await;
+        upstream.then(Reply::Events(vec![
+            chunk(
+                "s1",
+                json!({"role": "assistant", "content": "Running."}),
+                Value::Null,
+            ),
+            chunk(
+                "s1",
+                json!({"tool_calls": [{"index": 0, "id": "x", "type": "function",
+                    "function": {"arguments": "{\"a\":"}}]}),
+                Value::Null,
+            ),
+            chunk(
+                "s1",
+                json!({"tool_calls": [{"index": 0, "function": {"arguments": "1}"}}]}),
+                Value::Null,
+            ),
+            chunk("s1", json!({}), json!("tool_calls")),
+        ]));
+
+        let events = events(send(&proxy, &streaming(&body), "Bearer a", "c1", None).await).await;
+
+        assert_eq!(upstream.count(), 2);
+        assert_eq!(events.len(), 4, "{events:?}");
+        assert_eq!(events[3], "[DONE]");
+        let chunks: Vec<Value> = events[..3]
+            .iter()
+            .map(|event| serde_json::from_str(event).unwrap())
+            .collect();
+        assert_eq!(chunks[0]["choices"][0]["delta"]["content"], "Running.");
+        assert_eq!(chunks[1]["id"], "s1");
+        assert_eq!(
+            chunks[1]["choices"][0]["delta"]["tool_calls"],
+            json!([{"index": 0, "id": "x", "type": "function",
+                    "function": {"name": "", "arguments": "{\"a\":1}"}}])
+        );
+        assert_eq!(chunks[2]["choices"][0]["finish_reason"], "tool_calls");
+    }
+
+    #[tokio::test]
+    async fn identical_histories_in_one_scope_keep_only_the_first_returned_turn() {
+        let (proxy, upstream) = scripted_proxy(RecallLimits::default()).await;
+        let (body, refs) = archived_history(&proxy, &upstream).await;
+        let (call_a, call_b) = (tool_call("a", "shell", "{}"), tool_call("b", "shell", "{}"));
+        let recall_a = recall_call("ra", &refs[0], "tool");
+        upstream
+            .then(completion(
+                "c1",
+                assistant(None, &[call_a.clone(), recall_a.clone()]),
+                100,
+            ))
+            .then(completion(
+                "c2",
+                assistant(None, &[call_b.clone(), recall_call("rb", &refs[0], "tool")]),
+                100,
+            ));
+
+        let a = chat(&proxy, &body).await;
+        let b = chat(&proxy, &body).await;
+        assert_eq!(a["choices"][0]["message"]["tool_calls"], json!([call_a]));
+        assert_eq!(b["choices"][0]["message"]["tool_calls"], json!([call_b]));
+
+        upstream
+            .then(completion("c3", assistant(Some("a done"), &[]), 10))
+            .then(completion("c4", assistant(Some("b done"), &[]), 10));
+        let result = |id: &str| json!({"role": "tool", "tool_call_id": id, "content": "done"});
+        let next_a = push(
+            &body,
+            &[assistant(None, std::slice::from_ref(&call_a)), result("a")],
+        );
+        let next_b = push(
+            &body,
+            &[assistant(None, std::slice::from_ref(&call_b)), result("b")],
+        );
+        chat(&proxy, &next_a).await;
+        chat(&proxy, &next_b).await;
+
+        let restored = tail(&upstream.body(3), 3);
+        assert_eq!(restored[0]["tool_calls"], json!([call_a, recall_a]));
+        assert_eq!(restored[1]["tool_call_id"], "ra");
+        assert_eq!(restored[2], result("a"));
+        // A's history replaced B's message on the shared branch, so B forks without its turn
+        // and the provider sees B's history as the client sent it
+        let forwarded_b = upstream.body(4);
+        assert_eq!(tail(&forwarded_b, 2), tail(&next_b, 2));
+        assert!(!forwarded_b.to_string().contains(r#""rb""#));
+    }
+
+    /// advances `body` in `conversation` and returns the refs of its receipts
+    async fn archive(
+        proxy: &str,
+        upstream: &Upstream,
+        body: &Value,
+        conversation: &str,
+    ) -> Vec<RefId> {
+        upstream.then(completion("archive", assistant(Some("ok"), &[]), 10));
+        send(proxy, body, "Bearer a", conversation, Some("0"))
+            .await
+            .bytes()
+            .await
+            .unwrap();
+        receipt_refs(&upstream.last()["messages"])
+    }
+
+    async fn dropped_within(flag: &std::sync::atomic::AtomicBool, wait: Duration) -> bool {
+        let deadline = tokio::time::Instant::now() + wait;
+        while tokio::time::Instant::now() < deadline {
+            if flag.load(std::sync::atomic::Ordering::SeqCst) {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        false
+    }
+
+    #[tokio::test]
+    async fn answers_bad_missing_truncated_and_foreign_references_as_tool_results() {
+        let limits = RecallLimits {
+            max_result_tokens: 120,
+            ..RecallLimits::default()
+        };
+        let (proxy, upstream) = scripted_proxy(limits).await;
+        let (body, refs) = archived_history(&proxy, &upstream).await;
+        let mut sibling = history(3);
+        sibling["messages"][0]["content"] = json!("another task");
+        let other_branch = archive(&proxy, &upstream, &sibling, "c1").await;
+        let other_owner = archive(&proxy, &upstream, &history(3), "c2").await;
+        let calls = [
+            recall_call("truncated", &refs[0], "tool"),
+            recall_call("missing", &refs[0], "absent"),
+            tool_call("unparsable", RECALL_TOOL, "not json"),
+            tool_call(
+                "bad_ref",
+                RECALL_TOOL,
+                r#"{"ref_id":"xyz","grep_pattern":"a"}"#,
+            ),
+            recall_call("other_branch", &other_branch[0], "tool"),
+            recall_call("other_owner", &other_owner[0], "tool"),
+        ];
+        upstream
+            .then(completion("c1", assistant(None, &calls), 100))
+            .then(completion("c2", assistant(Some("done"), &[]), 100));
+
+        let response = send(&proxy, &body, "Bearer a", "c1", None).await;
+
+        assert_eq!(response.status(), StatusCode::OK);
+        let response: Value = serde_json::from_slice(&response.bytes().await.unwrap()).unwrap();
+        assert_eq!(response["choices"][0]["message"]["content"], "done");
+        let results: Vec<_> = tail(&upstream.last(), 6)
+            .iter()
+            .map(|result| result["content"].as_str().unwrap().to_owned())
+            .collect();
+        assert!(results[0].starts_with("[ctx-reap recall: 1 matching line]\n1: tool result"));
+        assert!(results[0].contains(" [line cut]") && results[0].contains("result size limit"));
+        assert!(results[0].len() <= 120 * 4);
+        assert_eq!(
+            results[1],
+            "[ctx-reap recall: no lines contain the pattern]\n"
+        );
+        assert!(results[2].starts_with("[ctx-reap recall error: arguments"));
+        assert!(results[3].starts_with("[ctx-reap recall error: ref_id"));
+        assert_eq!(results[4], Recall::UNAVAILABLE);
+        assert_eq!(results[5], Recall::UNAVAILABLE);
+    }
+
+    #[tokio::test]
+    async fn leaves_responses_alone_when_recall_was_not_offered() {
+        let (proxy, upstream) = scripted_proxy(RecallLimits::default()).await;
+        let (body, refs) = archived_history(&proxy, &upstream).await;
+        let own = recall_call("own", &refs[0], "tool");
+        let mut collision = body.clone();
+        collision["tools"] = json!([{"type": "function", "function": {"name": RECALL_TOOL}}]);
+        let mut several = body.clone();
+        several["n"] = json!(2);
+        let choices = json!([
+            {"index": 0, "message": assistant(None, std::slice::from_ref(&own)), "finish_reason": "tool_calls"},
+            {"index": 1, "message": assistant(None, std::slice::from_ref(&own)), "finish_reason": "tool_calls"}
+        ]);
+        let replies = [
+            json!({"id": "c1", "choices": [choices[0]], "usage": {"prompt_tokens": 1}}),
+            json!({"id": "c2", "choices": choices, "usage": {"prompt_tokens": 1}}),
+        ];
+
+        for (request, reply) in [collision, several].iter().zip(replies) {
+            upstream.then(Reply::Json(reply.clone()));
+            let before = upstream.count();
+            let response = chat(&proxy, request).await;
+            assert_eq!(response, reply);
+            assert_eq!(upstream.count(), before + 1);
+            assert_eq!(upstream.last()["tools"], request["tools"]);
+        }
+    }
+
+    #[tokio::test]
+    async fn mixed_parallel_batches_keep_the_callers_calls_and_restore_every_result() {
+        let (proxy, upstream) = scripted_proxy(RecallLimits::default()).await;
+        let (body, refs) = archived_history(&proxy, &upstream).await;
+        let (a, b) = (tool_call("a", "shell", "{}"), tool_call("b", "read", "{}"));
+        let (r1, r2) = (
+            recall_call("r1", &refs[0], "tool"),
+            recall_call("r2", &refs[1], "result"),
+        );
+        let batch = [a.clone(), r1.clone(), b.clone(), r2.clone()];
+        upstream.then(completion("c1", assistant(None, &batch), 100));
+
+        let response = chat(&proxy, &body).await;
+        assert_eq!(upstream.count(), 2);
+        assert_eq!(
+            response["choices"][0]["message"]["tool_calls"],
+            json!([a, b])
+        );
+
+        let result = |id: &str| json!({"role": "tool", "tool_call_id": id, "content": id});
+        let returned = push(
+            &body,
+            &[
+                json!({"role": "assistant", "tool_calls": [a, b]}),
+                result("b"),
+                result("a"),
+            ],
+        );
+        upstream.then(completion("c2", assistant(Some("both done"), &[]), 100));
+        chat(&proxy, &returned).await;
+        let restored = tail(&upstream.last(), 5);
+        assert_eq!(restored[0]["tool_calls"], json!(batch));
+        let ids: Vec<_> = restored[1..]
+            .iter()
+            .map(|m| m["tool_call_id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, ["r1", "r2", "b", "a"]);
+
+        // the turn stays reconciled on every later request of the branch
+        let later = push(
+            &returned,
+            &[
+                json!({"role": "assistant", "content": "both done"}),
+                json!({"role": "user", "content": "and now?"}),
+            ],
+        );
+        upstream.then(completion("c3", assistant(Some("ok"), &[]), 100));
+        chat(&proxy, &later).await;
+        assert_eq!(tail(&upstream.last(), 7)[..5], restored[..]);
+    }
+
+    #[tokio::test]
+    async fn renumbers_the_callers_streamed_calls_around_suppressed_recall_calls() {
+        let (proxy, upstream) = scripted_proxy(RecallLimits::default()).await;
+        let (body, refs) = archived_history(&proxy, &upstream).await;
+        let part = |index: usize, fields: Value| {
+            let mut part = fields;
+            part["index"] = json!(index);
+            chunk("s1", json!({"tool_calls": [part]}), Value::Null)
+        };
+        upstream.then(Reply::Events(vec![
+            chunk("s1", json!({"role": "assistant", "content": null}), Value::Null),
+            part(0, recall_call("r1", &refs[0], "tool")),
+            part(1, json!({"id": "a", "type": "function", "function": {"arguments": "{\"x\""}})),
+            part(1, json!({"function": {"name": "shell", "arguments": ":1"}})),
+            part(2, recall_call("r2", &refs[1], "tool")),
+            part(3, json!({"id": "b", "type": "function", "function": {"name": "read", "arguments": ""}})),
+            part(1, json!({"function": {"arguments": "}"}})),
+            part(3, json!({"function": {"arguments": "{}"}})),
+            chunk("s1", json!({}), json!("tool_calls")),
+        ]));
+
+        let events = events(send(&proxy, &streaming(&body), "Bearer a", "c1", None).await).await;
+
+        assert_eq!(upstream.count(), 2);
+        assert!(!events.iter().any(|event| event.contains(RECALL_TOOL)));
+        let mut calls: BTreeMap<u64, (String, String, String)> = BTreeMap::new();
+        for event in &events[..events.len() - 1] {
+            let chunk: Value = serde_json::from_str(event).unwrap();
+            for part in chunk["choices"][0]["delta"]["tool_calls"]
+                .as_array()
+                .into_iter()
+                .flatten()
+            {
+                let call = calls.entry(part["index"].as_u64().unwrap()).or_default();
+                call.0.push_str(part["id"].as_str().unwrap_or_default());
+                call.1
+                    .push_str(part["function"]["name"].as_str().unwrap_or_default());
+                call.2
+                    .push_str(part["function"]["arguments"].as_str().unwrap_or_default());
+            }
+        }
+        let expected = |id: &str, name: &str, arguments: &str| {
+            (id.to_owned(), name.to_owned(), arguments.to_owned())
+        };
+        assert_eq!(
+            calls.into_iter().collect::<Vec<_>>(),
+            [
+                (0, expected("a", "shell", "{\"x\":1}")),
+                (1, expected("b", "read", "{}")),
+            ]
+        );
+
+        let returned = push(
+            &body,
+            &[
+                json!({"role": "assistant", "content": null, "tool_calls": [
+                    tool_call("a", "shell", "{\"x\":1}"), tool_call("b", "read", "{}")]}),
+                json!({"role": "tool", "tool_call_id": "a", "content": "a"}),
+                json!({"role": "tool", "tool_call_id": "b", "content": "b"}),
+            ],
+        );
+        upstream.then(completion("c2", assistant(Some("ok"), &[]), 10));
+        chat(&proxy, &returned).await;
+        let restored = tail(&upstream.last(), 5);
+        let ids: Vec<_> = restored[0]["tool_calls"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|call| call["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, ["r1", "a", "r2", "b"]);
+        assert_eq!(restored[1]["tool_call_id"], "r1");
+        assert_eq!(restored[2]["tool_call_id"], "r2");
+    }
+
+    #[tokio::test]
+    async fn a_client_hanging_up_during_a_non_streaming_continuation_drops_the_upstream_request() {
+        let (proxy, upstream) = scripted_proxy(RecallLimits::default()).await;
+        let (body, refs) = archived_history(&proxy, &upstream).await;
+        let dropped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        upstream
+            .then(completion(
+                "c1",
+                assistant(None, &[recall_call("r1", &refs[0], "tool")]),
+                100,
+            ))
+            .then(Reply::Hang(Arc::clone(&dropped)));
+
+        let request = tokio::spawn({
+            let (proxy, body) = (proxy.clone(), body.clone());
+            async move { send(&proxy, &body, "Bearer a", "c1", None).await }
+        });
+        upstream.wait_for(3).await;
+        assert!(!dropped_within(&dropped, Duration::from_millis(50)).await);
+
+        request.abort();
+
+        assert!(
+            dropped_within(&dropped, Duration::from_secs(2)).await,
+            "the continuation kept running after the client hung up"
+        );
     }
 
     #[tokio::test]

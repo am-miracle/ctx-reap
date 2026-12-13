@@ -1,6 +1,7 @@
 //! compacts tool results in chat and responses histories
 
 pub mod projection;
+pub mod recall;
 
 use std::collections::{HashMap, HashSet};
 
