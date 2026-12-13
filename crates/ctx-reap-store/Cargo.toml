@@ -7,3 +7,9 @@ publish = false
 [dependencies]
 ctx-reap-core.workspace = true
 getrandom = "0.4"
+rusqlite = { version = "0.38", features = ["bundled"] }
+serde_json.workspace = true
+sha2 = "0.11"
+
+[dev-dependencies]
+ctx-reap-core = { workspace = true, features = ["conformance"] }

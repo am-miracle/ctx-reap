@@ -29,66 +29,97 @@ enum Item<'a> {
     Other,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Protocol {
+    ChatCompletions,
+    Responses,
+}
+
+impl Protocol {
+    /// request field holding the history
+    pub fn items_field(self) -> &'static str {
+        match self {
+            Self::ChatCompletions => "messages",
+            Self::Responses => "input",
+        }
+    }
+
+    fn output_field(self) -> &'static str {
+        match self {
+            Self::ChatCompletions => "content",
+            Self::Responses => "output",
+        }
+    }
+
+    fn classify(self, item: &Value) -> Item<'_> {
+        match self {
+            Self::ChatCompletions => classify_chat(item),
+            Self::Responses => classify_responses(item),
+        }
+    }
+}
+
 /// compacts tool results in a Chat Completions `messages` array
 pub fn compact_chat_messages(messages: &mut [Value], policy: Policy) -> Compaction {
-    compact(
-        messages,
-        policy,
-        "content",
-        |message| match message["role"].as_str() {
-            Some("assistant") => {
-                let calls = message["tool_calls"].as_array();
-                if let Some(calls) = calls.filter(|calls| !calls.is_empty()) {
-                    Item::Calls(
-                        calls
-                            .iter()
-                            .filter_map(|call| call["id"].as_str())
-                            .collect(),
-                    )
-                } else if (message["tool_calls"].is_null() || calls.is_some())
-                    && message["function_call"].is_null()
-                    && message["content"]
-                        .as_str()
-                        .is_some_and(|text| !text.trim().is_empty())
-                {
-                    Item::Answer
-                } else {
-                    Item::Other
-                }
-            }
-            Some("tool") => message["tool_call_id"]
-                .as_str()
-                .map_or(Item::Other, Item::Output),
-            _ => Item::Boundary,
-        },
-    )
+    compact(messages, policy, Protocol::ChatCompletions)
 }
 
 /// compacts tool results in a Responses API `input` array
 /// reasoning and hosted tool items do not open or close an exchange
 pub fn compact_responses_input(items: &mut [Value], policy: Policy) -> Compaction {
-    compact(items, policy, "output", |item| {
-        match item["type"]
-            .as_str()
-            .or(item["role"].as_str().map(|_| "message"))
-        {
-            Some("function_call" | "custom_tool_call") => item["call_id"]
-                .as_str()
-                .map_or(Item::Other, |id| Item::Calls(vec![id])),
-            Some("function_call_output" | "custom_tool_call_output") => {
-                item["call_id"].as_str().map_or(Item::Other, Item::Output)
+    compact(items, policy, Protocol::Responses)
+}
+
+fn classify_chat(message: &Value) -> Item<'_> {
+    match message["role"].as_str() {
+        Some("assistant") => {
+            let calls = message["tool_calls"].as_array();
+            if let Some(calls) = calls.filter(|calls| !calls.is_empty()) {
+                Item::Calls(
+                    calls
+                        .iter()
+                        .filter_map(|call| call["id"].as_str())
+                        .collect(),
+                )
+            } else if (message["tool_calls"].is_null() || calls.is_some())
+                && message["function_call"].is_null()
+                && message["content"]
+                    .as_str()
+                    .is_some_and(|text| !text.trim().is_empty())
+            {
+                Item::Answer
+            } else {
+                Item::Other
             }
-            Some("message") if item["role"] == "assistant" => {
-                if has_response_text(&item["content"]) {
-                    Item::Answer
-                } else {
-                    Item::Other
-                }
-            }
-            Some("message") => Item::Boundary,
-            _ => Item::Other,
         }
-    })
+        Some("tool") => message["tool_call_id"]
+            .as_str()
+            .map_or(Item::Other, Item::Output),
+        _ => Item::Boundary,
+    }
+}
+
+fn classify_responses(item: &Value) -> Item<'_> {
+    match item["type"]
+        .as_str()
+        .or(item["role"].as_str().map(|_| "message"))
+    {
+        Some("function_call" | "custom_tool_call") => item["call_id"]
+            .as_str()
+            .map_or(Item::Other, |id| Item::Calls(vec![id])),
+        Some("function_call_output" | "custom_tool_call_output") => {
+            item["call_id"].as_str().map_or(Item::Other, Item::Output)
+        }
+        Some("message") if item["role"] == "assistant" => {
+            if has_response_text(&item["content"]) {
+                Item::Answer
+            } else {
+                Item::Other
+            }
+        }
+        Some("message") => Item::Boundary,
+        _ => Item::Other,
+    }
 }
 
 fn has_response_text(content: &Value) -> bool {
@@ -102,65 +133,112 @@ fn has_response_text(content: &Value) -> bool {
         })
 }
 
-fn compact(
-    items: &mut [Value],
-    policy: Policy,
-    output_field: &str,
-    classify: impl for<'v> Fn(&'v Value) -> Item<'v>,
-) -> Compaction {
+struct Exchange {
+    /// the first item that declared a call
+    start: usize,
+    outputs: Vec<usize>,
+}
+
+/// closed exchanges, oldest first, with their output positions sorted
+fn closed_exchanges(items: &[Value], protocol: Protocol) -> Vec<Exchange> {
+    let mut start = None;
     let mut declared = HashSet::new();
     let mut outputs = HashMap::new();
-    let mut completed: Vec<Vec<usize>> = Vec::new();
+    let mut completed = Vec::new();
 
     for (index, item) in items.iter().enumerate() {
-        match classify(item) {
-            Item::Calls(ids) => declared.extend(ids),
+        match protocol.classify(item) {
+            Item::Calls(ids) => {
+                start.get_or_insert(index);
+                declared.extend(ids);
+            }
             Item::Output(id) => {
                 if declared.contains(id) {
                     outputs.entry(id).or_insert(index);
                 }
             }
             Item::Answer => {
-                if !declared.is_empty() && declared.len() == outputs.len() {
-                    completed.push(outputs.values().copied().collect());
+                if let Some(start) = start
+                    && !declared.is_empty()
+                    && declared.len() == outputs.len()
+                {
+                    let mut positions: Vec<_> = outputs.values().copied().collect();
+                    positions.sort_unstable();
+                    completed.push(Exchange {
+                        start,
+                        outputs: positions,
+                    });
                 }
+                start = None;
                 declared.clear();
                 outputs.clear();
             }
             Item::Boundary => {
+                start = None;
                 declared.clear();
                 outputs.clear();
             }
             Item::Other => {}
         }
     }
+    completed
+}
 
+/// the item's tool output, if it is large enough to replace with a receipt
+fn compactable_output(item: &Value, protocol: Protocol, policy: Policy) -> Option<&str> {
+    let text = item[protocol.output_field()].as_str()?;
+    (text.len() >= policy.min_output_bytes && !text.starts_with(RECEIPT_PREFIX)).then_some(text)
+}
+
+/// the item with an output of `output_bytes` replaced by `receipt`, and the bytes that saves
+fn with_receipt(
+    item: &Value,
+    protocol: Protocol,
+    output_bytes: usize,
+    receipt: String,
+) -> Option<(Value, usize)> {
+    let omitted = output_bytes.checked_sub(receipt.len()).filter(|&n| n > 0)?;
+    let mut compacted = item.clone();
+    compacted[protocol.output_field()] = json!(receipt);
+    Some((compacted, omitted))
+}
+
+fn compact(items: &mut [Value], policy: Policy, protocol: Protocol) -> Compaction {
+    let completed = closed_exchanges(items, protocol);
     let eligible = completed
         .len()
         .saturating_sub(policy.retain_recent_exchanges);
     let mut compaction = Compaction::default();
-    for &index in completed[..eligible].iter().flatten() {
-        let output = &mut items[index][output_field];
-        let Some(text) = output.as_str() else {
-            continue;
-        };
-        if text.len() < policy.min_output_bytes || text.starts_with(RECEIPT_PREFIX) {
-            continue;
-        }
-        let receipt = receipt(text.len());
-        if text.len() > receipt.len() {
-            compaction.receipts += 1;
-            compaction.omitted_bytes += text.len() - receipt.len();
-            *output = json!(receipt);
+    for exchange in &completed[..eligible] {
+        for &index in &exchange.outputs {
+            let Some(output) = compactable_output(&items[index], protocol, policy) else {
+                continue;
+            };
+            let replaced = with_receipt(
+                &items[index],
+                protocol,
+                output.len(),
+                receipt(output.len(), None),
+            );
+            if let Some((compacted, omitted)) = replaced {
+                compaction.receipts += 1;
+                compaction.omitted_bytes += omitted;
+                items[index] = compacted;
+            }
         }
     }
     compaction
 }
 
-fn receipt(omitted_bytes: usize) -> String {
-    format!(
-        "{RECEIPT_PREFIX}{omitted_bytes} bytes of completed tool output omitted. Repeat the tool call if you need it.]"
-    )
+fn receipt(omitted_bytes: usize, archived: Option<&projection::RefId>) -> String {
+    match archived {
+        Some(ref_id) => format!(
+            "{RECEIPT_PREFIX}{omitted_bytes} bytes of completed tool output archived as ref_id {ref_id}. Repeat the tool call if you need it.]"
+        ),
+        None => format!(
+            "{RECEIPT_PREFIX}{omitted_bytes} bytes of completed tool output omitted. Repeat the tool call if you need it.]"
+        ),
+    }
 }
 
 #[cfg(test)]
@@ -202,11 +280,11 @@ mod tests {
             compact_chat_messages(&mut messages, policy(0)),
             Compaction {
                 receipts: 1,
-                omitted_bytes: output.len() - receipt(output.len()).len(),
+                omitted_bytes: output.len() - receipt(output.len(), None).len(),
             }
         );
         assert_eq!(messages[2]["tool_call_id"], "call_1");
-        assert_eq!(messages[2]["content"], receipt(output.len()));
+        assert_eq!(messages[2]["content"], receipt(output.len(), None));
         assert_eq!(messages[6], pending);
         assert_eq!(receipts(&mut messages, policy(0)), 0);
     }
@@ -219,7 +297,7 @@ mod tests {
         messages.extend(exchange("call_3", &output, "Third answer"));
 
         assert_eq!(receipts(&mut messages, policy(2)), 1);
-        assert_eq!(messages[2]["content"], receipt(output.len()));
+        assert_eq!(messages[2]["content"], receipt(output.len(), None));
         assert_eq!(messages[6]["content"], output);
         assert_eq!(messages[10]["content"], output);
     }
@@ -248,7 +326,7 @@ mod tests {
 
         assert_eq!(receipts(&mut messages, tiny), 1);
         assert_eq!(receipts(&mut messages, tiny), 0);
-        assert_eq!(messages[2]["content"], receipt(output.len()));
+        assert_eq!(messages[2]["content"], receipt(output.len(), None));
     }
 
     #[test]
@@ -281,8 +359,8 @@ mod tests {
         ];
 
         assert_eq!(compact_responses_input(&mut items, policy(0)).receipts, 2);
-        assert_eq!(items[4]["output"], receipt(output.len()));
-        assert_eq!(items[5]["output"], receipt(output.len()));
+        assert_eq!(items[4]["output"], receipt(output.len(), None));
+        assert_eq!(items[5]["output"], receipt(output.len(), None));
         assert_eq!(items[5]["call_id"], "call_2");
         assert_eq!(items[9]["output"], output);
     }

@@ -1,4 +1,8 @@
 use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use ctx_reap_core::projection::AdvancePolicy;
 
 use serde::Deserialize;
 use url::Url;
@@ -9,6 +13,7 @@ pub enum Mode {
     #[default]
     Off,
     ClosedExchanges,
+    Epochs,
 }
 
 #[derive(Deserialize)]
@@ -26,6 +31,22 @@ pub struct Collection {
     pub mode: Mode,
     pub min_tool_output_bytes: usize,
     pub retain_recent_exchanges: usize,
+    pub epochs: Epochs,
+}
+
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Epochs {
+    pub owner_key_path: Option<PathBuf>,
+    pub database_path: Option<PathBuf>,
+    /// keeps each output a receipt replaces in the database
+    pub archive_outputs: bool,
+    /// zero keeps branches forever
+    pub retain_branches_secs: u64,
+    pub high_watermark_tokens: u64,
+    pub low_watermark_tokens: u64,
+    pub min_reduction_tokens: u64,
+    pub cache_retention_secs: u64,
 }
 
 impl Default for Config {
@@ -45,8 +66,67 @@ impl Default for Collection {
             mode: Mode::Off,
             min_tool_output_bytes: 1024,
             retain_recent_exchanges: 1,
+            epochs: Epochs::default(),
         }
     }
+}
+
+impl Default for Epochs {
+    fn default() -> Self {
+        Self {
+            owner_key_path: None,
+            database_path: None,
+            archive_outputs: false,
+            retain_branches_secs: 7 * 24 * 60 * 60,
+            high_watermark_tokens: 100_000,
+            low_watermark_tokens: 60_000,
+            min_reduction_tokens: 2_000,
+            cache_retention_secs: 300,
+        }
+    }
+}
+
+impl Epochs {
+    pub fn policy(&self) -> Result<AdvancePolicy, &'static str> {
+        if self.low_watermark_tokens > self.high_watermark_tokens {
+            return Err("low_watermark_tokens must not exceed high_watermark_tokens");
+        }
+        Ok(AdvancePolicy {
+            high_watermark: self.high_watermark_tokens,
+            low_watermark: self.low_watermark_tokens,
+            min_reduction: self.min_reduction_tokens,
+            cache_retention: Duration::from_secs(self.cache_retention_secs),
+        })
+    }
+
+    /// defaults to `owner.key` beside the database
+    pub fn owner_key_path(&self) -> Result<PathBuf, &'static str> {
+        match &self.owner_key_path {
+            Some(path) => Ok(path.clone()),
+            None => Ok(self.database_path()?.with_file_name("owner.key")),
+        }
+    }
+
+    pub fn database_path(&self) -> Result<PathBuf, &'static str> {
+        state_path(self.database_path.as_ref(), "projections.sqlite3")
+    }
+
+    pub fn branch_retention(&self) -> Option<Duration> {
+        (self.retain_branches_secs > 0).then(|| Duration::from_secs(self.retain_branches_secs))
+    }
+}
+
+/// defaults to `ctx-reap/<file>` under the XDG state directory
+fn state_path(configured: Option<&PathBuf>, file: &str) -> Result<PathBuf, &'static str> {
+    if let Some(path) = configured {
+        return Ok(path.clone());
+    }
+    let state = std::env::var_os("XDG_STATE_HOME")
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state")))
+        .ok_or("set the collection.epochs paths, XDG_STATE_HOME, or HOME")?;
+    Ok(state.join("ctx-reap").join(file))
 }
 
 impl Config {

@@ -1,8 +1,12 @@
 //! branch state for epoch-mode prompt projections
 
 mod advance;
+mod archive;
+#[cfg(any(test, feature = "conformance"))]
+pub mod conformance;
 mod memory;
 mod owner;
+mod projector;
 
 use std::collections::HashSet;
 use std::fmt;
@@ -12,8 +16,10 @@ use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 
 pub use advance::{Advance, AdvanceInput, AdvancePolicy, Trigger};
+pub use archive::{ArchiveEntry, Recall, RefId, check_archive, exchange_digests};
 pub use memory::MemoryProjectionStore;
 pub use owner::{OWNER_KEY_LEN, OwnerKey};
+pub use projector::{EpochRequest, Projection, Projector, estimate_tokens};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Digest(pub [u8; 32]);
@@ -99,6 +105,8 @@ pub struct Override {
     pub position: usize,
     pub original: Digest,
     pub messages: Vec<Value>,
+    /// the archived original output the receipt in `messages` refers to
+    pub archived: Option<RefId>,
 }
 
 /// overrides committed when the branch entered `epoch`
@@ -117,6 +125,8 @@ pub struct Branch {
     pub boundaries: Vec<Boundary>,
     pub definitions: Digest,
     pub last_used: SystemTime,
+    /// provider prompt tokens per locally estimated token, once a response has reported usage
+    pub calibration: Option<f64>,
 }
 
 impl Branch {
@@ -134,6 +144,7 @@ pub struct NewBranch {
     pub boundaries: Vec<Boundary>,
     pub definitions: Digest,
     pub created: SystemTime,
+    pub calibration: Option<f64>,
 }
 
 impl NewBranch {
@@ -149,6 +160,7 @@ impl NewBranch {
             boundaries: Vec::new(),
             definitions,
             created,
+            calibration: None,
         }
     }
 }
@@ -160,6 +172,12 @@ pub struct Match {
     pub shared: usize,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Expired {
+    pub branches: usize,
+    pub records: usize,
+}
+
 #[derive(Debug)]
 pub enum StoreError {
     UnknownBranch(BranchId),
@@ -167,6 +185,7 @@ pub enum StoreError {
     StaleEpoch { expected: Epoch, actual: Epoch },
     InvalidOverride { position: usize },
     InvalidBoundaries,
+    InvalidArchive,
     Backend(Box<dyn std::error::Error + Send + Sync>),
 }
 
@@ -189,6 +208,7 @@ impl fmt::Display for StoreError {
             Self::InvalidBoundaries => {
                 f.write_str("boundaries must number epochs from 1 and match the chain")
             }
+            Self::InvalidArchive => f.write_str("archive entries must match the overrides"),
             Self::Backend(error) => write!(f, "projection store backend: {error}"),
         }
     }
@@ -207,7 +227,8 @@ impl std::error::Error for StoreError {
 /// last read, so a request racing a committed change fails instead of
 /// overwriting it.
 pub trait ProjectionStore {
-    /// the owner's branch sharing the longest prefix with `chain`, oldest on ties
+    /// the owner's branch sharing the longest prefix with `chain`; ties go to the
+    /// shortest chain, then the oldest branch, so an exact match wins
     fn longest_match(&self, owner: &Owner, chain: &[Digest]) -> Result<Option<Match>, StoreError>;
 
     fn branch(&self, id: BranchId) -> Result<Branch, StoreError>;
@@ -221,19 +242,98 @@ pub trait ProjectionStore {
         digests: &[Digest],
     ) -> Result<(), StoreError>;
 
-    /// commits `overrides` as the boundary into the next epoch and returns it
+    /// commits `overrides` as the boundary into the next epoch together with the
+    /// archive entries they reference, and returns the new epoch; archiving an
+    /// entry the store already holds keeps the stored copy
     fn advance(
         &self,
         id: BranchId,
         expected: Epoch,
         overrides: Vec<Override>,
+        archive: Vec<ArchiveEntry>,
     ) -> Result<Epoch, StoreError>;
+
+    /// the archived output, if `owner` owns `branch` and one of its overrides refers to it
+    fn archived(
+        &self,
+        owner: &Owner,
+        branch: BranchId,
+        ref_id: &RefId,
+    ) -> Result<Option<String>, StoreError>;
+
+    /// deletes the owner's archived output while receipts may still refer to it
+    fn purge(&self, owner: &Owner, ref_id: &RefId) -> Result<bool, StoreError>;
 
     /// records the definitions and time of the latest request on the branch
     fn touch(&self, id: BranchId, definitions: Digest, at: SystemTime) -> Result<(), StoreError>;
+
+    fn set_calibration(&self, id: BranchId, calibration: f64) -> Result<(), StoreError>;
+
+    /// deletes branches last used before `unused_since`, then archived outputs no
+    /// remaining override refers to
+    fn expire(&self, unused_since: SystemTime) -> Result<Expired, StoreError>;
 }
 
-fn overrides_fit(chain: &[Digest], overrides: &[Override]) -> Result<(), StoreError> {
+impl<S: ProjectionStore + ?Sized> ProjectionStore for Box<S> {
+    fn longest_match(&self, owner: &Owner, chain: &[Digest]) -> Result<Option<Match>, StoreError> {
+        (**self).longest_match(owner, chain)
+    }
+
+    fn branch(&self, id: BranchId) -> Result<Branch, StoreError> {
+        (**self).branch(id)
+    }
+
+    fn create(&self, branch: NewBranch) -> Result<BranchId, StoreError> {
+        (**self).create(branch)
+    }
+
+    fn extend(
+        &self,
+        id: BranchId,
+        expected_len: usize,
+        digests: &[Digest],
+    ) -> Result<(), StoreError> {
+        (**self).extend(id, expected_len, digests)
+    }
+
+    fn advance(
+        &self,
+        id: BranchId,
+        expected: Epoch,
+        overrides: Vec<Override>,
+        archive: Vec<ArchiveEntry>,
+    ) -> Result<Epoch, StoreError> {
+        (**self).advance(id, expected, overrides, archive)
+    }
+
+    fn archived(
+        &self,
+        owner: &Owner,
+        branch: BranchId,
+        ref_id: &RefId,
+    ) -> Result<Option<String>, StoreError> {
+        (**self).archived(owner, branch, ref_id)
+    }
+
+    fn purge(&self, owner: &Owner, ref_id: &RefId) -> Result<bool, StoreError> {
+        (**self).purge(owner, ref_id)
+    }
+
+    fn touch(&self, id: BranchId, definitions: Digest, at: SystemTime) -> Result<(), StoreError> {
+        (**self).touch(id, definitions, at)
+    }
+
+    fn set_calibration(&self, id: BranchId, calibration: f64) -> Result<(), StoreError> {
+        (**self).set_calibration(id, calibration)
+    }
+
+    fn expire(&self, unused_since: SystemTime) -> Result<Expired, StoreError> {
+        (**self).expire(unused_since)
+    }
+}
+
+/// rejects overrides that miss `chain` or repeat a position, for store implementations
+pub fn check_overrides(chain: &[Digest], overrides: &[Override]) -> Result<(), StoreError> {
     let mut seen = HashSet::new();
     for o in overrides {
         if chain.get(o.position) != Some(&o.original) || !seen.insert(o.position) {
@@ -245,11 +345,12 @@ fn overrides_fit(chain: &[Digest], overrides: &[Override]) -> Result<(), StoreEr
     Ok(())
 }
 
-fn boundaries_fit(branch: &NewBranch) -> Result<Epoch, StoreError> {
+/// the epoch a new branch starts in, if its boundaries are consistent
+pub fn check_boundaries(branch: &NewBranch) -> Result<Epoch, StoreError> {
     let mut epoch = Epoch::ZERO;
     for boundary in &branch.boundaries {
         epoch = epoch.next();
-        if boundary.epoch != epoch || overrides_fit(&branch.chain, &boundary.overrides).is_err() {
+        if boundary.epoch != epoch || check_overrides(&branch.chain, &boundary.overrides).is_err() {
             return Err(StoreError::InvalidBoundaries);
         }
     }
