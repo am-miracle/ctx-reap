@@ -133,30 +133,48 @@ fn has_response_text(content: &Value) -> bool {
         })
 }
 
-/// output positions of each closed exchange, oldest exchange first
-fn closed_exchanges(items: &[Value], protocol: Protocol) -> Vec<Vec<usize>> {
+struct Exchange {
+    /// the first item that declared a call
+    start: usize,
+    outputs: Vec<usize>,
+}
+
+/// closed exchanges, oldest first, with their output positions sorted
+fn closed_exchanges(items: &[Value], protocol: Protocol) -> Vec<Exchange> {
+    let mut start = None;
     let mut declared = HashSet::new();
     let mut outputs = HashMap::new();
     let mut completed = Vec::new();
 
     for (index, item) in items.iter().enumerate() {
         match protocol.classify(item) {
-            Item::Calls(ids) => declared.extend(ids),
+            Item::Calls(ids) => {
+                start.get_or_insert(index);
+                declared.extend(ids);
+            }
             Item::Output(id) => {
                 if declared.contains(id) {
                     outputs.entry(id).or_insert(index);
                 }
             }
             Item::Answer => {
-                if !declared.is_empty() && declared.len() == outputs.len() {
+                if let Some(start) = start
+                    && !declared.is_empty()
+                    && declared.len() == outputs.len()
+                {
                     let mut positions: Vec<_> = outputs.values().copied().collect();
                     positions.sort_unstable();
-                    completed.push(positions);
+                    completed.push(Exchange {
+                        start,
+                        outputs: positions,
+                    });
                 }
+                start = None;
                 declared.clear();
                 outputs.clear();
             }
             Item::Boundary => {
+                start = None;
                 declared.clear();
                 outputs.clear();
             }
@@ -166,14 +184,20 @@ fn closed_exchanges(items: &[Value], protocol: Protocol) -> Vec<Vec<usize>> {
     completed
 }
 
-/// the item with its output replaced by a receipt, and the bytes that saves
-fn compacted_output(item: &Value, protocol: Protocol, policy: Policy) -> Option<(Value, usize)> {
+/// the item's tool output, if it is large enough to replace with a receipt
+fn compactable_output(item: &Value, protocol: Protocol, policy: Policy) -> Option<&str> {
     let text = item[protocol.output_field()].as_str()?;
-    if text.len() < policy.min_output_bytes || text.starts_with(RECEIPT_PREFIX) {
-        return None;
-    }
-    let receipt = receipt(text.len());
-    let omitted = text.len().checked_sub(receipt.len()).filter(|&n| n > 0)?;
+    (text.len() >= policy.min_output_bytes && !text.starts_with(RECEIPT_PREFIX)).then_some(text)
+}
+
+/// the item with an output of `output_bytes` replaced by `receipt`, and the bytes that saves
+fn with_receipt(
+    item: &Value,
+    protocol: Protocol,
+    output_bytes: usize,
+    receipt: String,
+) -> Option<(Value, usize)> {
+    let omitted = output_bytes.checked_sub(receipt.len()).filter(|&n| n > 0)?;
     let mut compacted = item.clone();
     compacted[protocol.output_field()] = json!(receipt);
     Some((compacted, omitted))
@@ -185,20 +209,36 @@ fn compact(items: &mut [Value], policy: Policy, protocol: Protocol) -> Compactio
         .len()
         .saturating_sub(policy.retain_recent_exchanges);
     let mut compaction = Compaction::default();
-    for &index in completed[..eligible].iter().flatten() {
-        if let Some((compacted, omitted)) = compacted_output(&items[index], protocol, policy) {
-            compaction.receipts += 1;
-            compaction.omitted_bytes += omitted;
-            items[index] = compacted;
+    for exchange in &completed[..eligible] {
+        for &index in &exchange.outputs {
+            let Some(output) = compactable_output(&items[index], protocol, policy) else {
+                continue;
+            };
+            let replaced = with_receipt(
+                &items[index],
+                protocol,
+                output.len(),
+                receipt(output.len(), None),
+            );
+            if let Some((compacted, omitted)) = replaced {
+                compaction.receipts += 1;
+                compaction.omitted_bytes += omitted;
+                items[index] = compacted;
+            }
         }
     }
     compaction
 }
 
-fn receipt(omitted_bytes: usize) -> String {
-    format!(
-        "{RECEIPT_PREFIX}{omitted_bytes} bytes of completed tool output omitted. Repeat the tool call if you need it.]"
-    )
+fn receipt(omitted_bytes: usize, archived: Option<&projection::RefId>) -> String {
+    match archived {
+        Some(ref_id) => format!(
+            "{RECEIPT_PREFIX}{omitted_bytes} bytes of completed tool output archived as ref_id {ref_id}. Repeat the tool call if you need it.]"
+        ),
+        None => format!(
+            "{RECEIPT_PREFIX}{omitted_bytes} bytes of completed tool output omitted. Repeat the tool call if you need it.]"
+        ),
+    }
 }
 
 #[cfg(test)]
@@ -240,11 +280,11 @@ mod tests {
             compact_chat_messages(&mut messages, policy(0)),
             Compaction {
                 receipts: 1,
-                omitted_bytes: output.len() - receipt(output.len()).len(),
+                omitted_bytes: output.len() - receipt(output.len(), None).len(),
             }
         );
         assert_eq!(messages[2]["tool_call_id"], "call_1");
-        assert_eq!(messages[2]["content"], receipt(output.len()));
+        assert_eq!(messages[2]["content"], receipt(output.len(), None));
         assert_eq!(messages[6], pending);
         assert_eq!(receipts(&mut messages, policy(0)), 0);
     }
@@ -257,7 +297,7 @@ mod tests {
         messages.extend(exchange("call_3", &output, "Third answer"));
 
         assert_eq!(receipts(&mut messages, policy(2)), 1);
-        assert_eq!(messages[2]["content"], receipt(output.len()));
+        assert_eq!(messages[2]["content"], receipt(output.len(), None));
         assert_eq!(messages[6]["content"], output);
         assert_eq!(messages[10]["content"], output);
     }
@@ -286,7 +326,7 @@ mod tests {
 
         assert_eq!(receipts(&mut messages, tiny), 1);
         assert_eq!(receipts(&mut messages, tiny), 0);
-        assert_eq!(messages[2]["content"], receipt(output.len()));
+        assert_eq!(messages[2]["content"], receipt(output.len(), None));
     }
 
     #[test]
@@ -319,8 +359,8 @@ mod tests {
         ];
 
         assert_eq!(compact_responses_input(&mut items, policy(0)).receipts, 2);
-        assert_eq!(items[4]["output"], receipt(output.len()));
-        assert_eq!(items[5]["output"], receipt(output.len()));
+        assert_eq!(items[4]["output"], receipt(output.len(), None));
+        assert_eq!(items[5]["output"], receipt(output.len(), None));
         assert_eq!(items[5]["call_id"], "call_2");
         assert_eq!(items[9]["output"], output);
     }

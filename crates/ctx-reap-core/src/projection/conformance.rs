@@ -7,7 +7,8 @@ use std::time::{Duration, SystemTime};
 use serde_json::json;
 
 use super::{
-    Boundary, BranchId, Digest, Epoch, NewBranch, Override, Owner, ProjectionStore, StoreError,
+    ArchiveEntry, Boundary, BranchId, Digest, Epoch, Expired, NewBranch, Override, Owner,
+    ProjectionStore, RefId, StoreError,
 };
 
 /// generates one `#[test]` per conformance check, building a fresh store from `$make` each time
@@ -28,6 +29,10 @@ macro_rules! projection_store_conformance {
             calibration_starts_unset_and_is_inherited_and_replaced,
             concurrent_advances_commit_exactly_one_boundary,
             unknown_branch_is_an_error,
+            archives_exact_content_for_referencing_branches_only,
+            rejected_advances_write_no_archive_entries,
+            archiving_an_entry_again_keeps_one_pinned_record,
+            purged_records_read_as_missing,
         );
     };
     (@tests $make:expr; $($name:ident),* $(,)?) => {
@@ -65,7 +70,24 @@ fn receipt(position: usize, n: u8) -> Override {
         position,
         original: digest(n),
         messages: vec![json!({"role": "tool", "content": "receipt", "n": 1.50})],
+        archived: None,
     }
+}
+
+const CONTENT: &str = "line\r\n\0\ttab é 🦀 \u{7f} \"quoted\" \\ {\"json\": 1.50}";
+
+fn archived(position: usize, n: u8, content: &str) -> (Override, ArchiveEntry) {
+    let ref_id = RefId([n; 16]);
+    (
+        Override {
+            archived: Some(ref_id),
+            ..receipt(position, n)
+        },
+        ArchiveEntry {
+            ref_id,
+            content: content.to_owned(),
+        },
+    )
 }
 
 fn matched(store: &impl ProjectionStore, owner: Owner, ns: &[u8]) -> Option<(BranchId, usize)> {
@@ -131,12 +153,17 @@ pub fn advance_commits_a_boundary_and_rejects_a_stale_epoch(store: impl Projecti
     let id = store.create(root(owner(0), chain(&[1, 2, 3]))).unwrap();
 
     assert_eq!(
-        store.advance(id, Epoch::ZERO, vec![receipt(1, 2)]).unwrap(),
+        store
+            .advance(id, Epoch::ZERO, vec![receipt(1, 2)], vec![])
+            .unwrap(),
         Epoch(1)
     );
-    assert_eq!(store.advance(id, Epoch(1), vec![]).unwrap(), Epoch(2));
+    assert_eq!(
+        store.advance(id, Epoch(1), vec![], vec![]).unwrap(),
+        Epoch(2)
+    );
     assert!(matches!(
-        store.advance(id, Epoch::ZERO, vec![receipt(2, 3)]),
+        store.advance(id, Epoch::ZERO, vec![receipt(2, 3)], vec![]),
         Err(StoreError::StaleEpoch {
             actual: Epoch(2),
             ..
@@ -169,7 +196,7 @@ pub fn advance_rejects_overrides_that_miss_the_chain(store: impl ProjectionStore
         vec![receipt(1, 2), receipt(1, 2)],
     ] {
         assert!(matches!(
-            store.advance(id, Epoch::ZERO, overrides),
+            store.advance(id, Epoch::ZERO, overrides, vec![]),
             Err(StoreError::InvalidOverride { .. })
         ));
     }
@@ -180,7 +207,7 @@ pub fn advance_rejects_overrides_that_miss_the_chain(store: impl ProjectionStore
 pub fn fork_inherits_boundaries_and_resumes_their_epoch(store: impl ProjectionStore) {
     let parent = store.create(root(owner(0), chain(&[1, 2, 3]))).unwrap();
     store
-        .advance(parent, Epoch::ZERO, vec![receipt(1, 2)])
+        .advance(parent, Epoch::ZERO, vec![receipt(1, 2)], vec![])
         .unwrap();
     let inherited = store.branch(parent).unwrap().boundaries;
 
@@ -237,13 +264,13 @@ pub fn touch_records_definitions_and_never_moves_last_used_back(store: impl Proj
 pub fn expire_deletes_only_branches_unused_since_the_cutoff(store: impl ProjectionStore) {
     let stale = store.create(root(owner(0), chain(&[1, 2]))).unwrap();
     store
-        .advance(stale, Epoch::ZERO, vec![receipt(0, 1)])
+        .advance(stale, Epoch::ZERO, vec![receipt(0, 1)], vec![])
         .unwrap();
     let fresh = store.create(root(owner(0), chain(&[1, 3]))).unwrap();
     store.touch(fresh, digest(100), at(2_000)).unwrap();
 
-    assert_eq!(store.expire(at(2_000)).unwrap(), 1);
-    assert_eq!(store.expire(at(2_000)).unwrap(), 0);
+    assert_eq!(store.expire(at(2_000)).unwrap().branches, 1);
+    assert_eq!(store.expire(at(2_000)).unwrap().branches, 0);
 
     assert!(matches!(
         store.branch(stale),
@@ -279,7 +306,13 @@ pub fn concurrent_advances_commit_exactly_one_boundary(store: impl ProjectionSto
 
     let committed = thread::scope(|scope| {
         let handles: Vec<_> = (0..8)
-            .map(|_| scope.spawn(|| store.advance(id, Epoch::ZERO, vec![receipt(0, 1)]).is_ok()))
+            .map(|_| {
+                scope.spawn(|| {
+                    store
+                        .advance(id, Epoch::ZERO, vec![receipt(0, 1)], vec![])
+                        .is_ok()
+                })
+            })
             .collect();
         handles
             .into_iter()
@@ -304,11 +337,159 @@ pub fn unknown_branch_is_an_error(store: impl ProjectionStore) {
         Err(StoreError::UnknownBranch(_))
     ));
     assert!(matches!(
-        store.advance(missing, Epoch::ZERO, vec![]),
+        store.advance(missing, Epoch::ZERO, vec![], vec![]),
         Err(StoreError::UnknownBranch(_))
     ));
     assert!(matches!(
         store.touch(missing, digest(1), at(1)),
         Err(StoreError::UnknownBranch(_))
     ));
+}
+
+pub fn archives_exact_content_for_referencing_branches_only(store: impl ProjectionStore) {
+    let content = format!("{CONTENT}{}", "x".repeat(100_000));
+    let (o, entry) = archived(1, 2, &content);
+    let ref_id = entry.ref_id;
+    let parent = store.create(root(owner(0), chain(&[1, 2, 3]))).unwrap();
+    store
+        .advance(parent, Epoch::ZERO, vec![o.clone()], vec![entry])
+        .unwrap();
+    let fork = store
+        .create(NewBranch {
+            boundaries: store.branch(parent).unwrap().boundaries,
+            ..root(owner(0), chain(&[1, 2, 7]))
+        })
+        .unwrap();
+    let unrelated = store.create(root(owner(0), chain(&[5]))).unwrap();
+    let foreign = store.create(root(owner(1), chain(&[1, 2, 3]))).unwrap();
+
+    assert_eq!(store.branch(parent).unwrap().boundaries[0].overrides, [o]);
+    for branch in [parent, fork] {
+        let read = store.archived(&owner(0), branch, &ref_id).unwrap().unwrap();
+        assert_eq!(read.as_bytes(), content.as_bytes());
+    }
+    for (who, branch) in [
+        (owner(0), unrelated),
+        (owner(1), parent),
+        (owner(1), foreign),
+        (owner(0), BranchId(99)),
+    ] {
+        assert_eq!(store.archived(&who, branch, &ref_id).unwrap(), None);
+    }
+    assert_eq!(
+        store.archived(&owner(0), parent, &RefId([9; 16])).unwrap(),
+        None
+    );
+}
+
+pub fn rejected_advances_write_no_archive_entries(store: impl ProjectionStore) {
+    let id = store.create(root(owner(0), chain(&[1, 2]))).unwrap();
+    let (o, entry) = archived(1, 2, CONTENT);
+    let (_, unreferenced) = archived(0, 1, CONTENT);
+    let invalid = |position| StoreError::InvalidOverride { position };
+
+    for (overrides, archive, expected) in [
+        (
+            vec![Override {
+                position: 5,
+                ..o.clone()
+            }],
+            vec![entry.clone()],
+            invalid(5),
+        ),
+        (vec![o.clone()], vec![], invalid(1)),
+        (
+            vec![
+                o.clone(),
+                Override {
+                    position: 0,
+                    original: digest(1),
+                    ..o.clone()
+                },
+            ],
+            vec![entry.clone()],
+            invalid(0),
+        ),
+        (
+            vec![o.clone()],
+            vec![entry.clone(), unreferenced],
+            StoreError::InvalidArchive,
+        ),
+    ] {
+        let error = store
+            .advance(id, Epoch::ZERO, overrides, archive)
+            .unwrap_err();
+        assert_eq!(error.to_string(), expected.to_string());
+    }
+    store.advance(id, Epoch::ZERO, vec![], vec![]).unwrap();
+    assert!(matches!(
+        store.advance(id, Epoch::ZERO, vec![o], vec![entry]),
+        Err(StoreError::StaleEpoch { .. })
+    ));
+
+    let branch = store.branch(id).unwrap();
+    assert_eq!(branch.epoch, Epoch(1));
+    assert!(branch.boundaries[0].overrides.is_empty());
+    assert_eq!(store.expire(at(0)).unwrap(), Expired::default());
+}
+
+pub fn archiving_an_entry_again_keeps_one_pinned_record(store: impl ProjectionStore) {
+    let (o, entry) = archived(1, 2, CONTENT);
+    let ref_id = entry.ref_id;
+    let first = store.create(root(owner(0), chain(&[1, 2, 3]))).unwrap();
+    let second = store.create(root(owner(0), chain(&[1, 2, 4]))).unwrap();
+    store
+        .advance(first, Epoch::ZERO, vec![o.clone()], vec![entry.clone()])
+        .unwrap();
+    store
+        .advance(
+            second,
+            Epoch::ZERO,
+            vec![o],
+            vec![ArchiveEntry {
+                content: "a replay never replaces the stored copy".into(),
+                ..entry
+            }],
+        )
+        .unwrap();
+    store.touch(second, digest(100), at(3_000)).unwrap();
+
+    assert_eq!(
+        store.expire(at(2_000)).unwrap(),
+        Expired {
+            branches: 1,
+            records: 0
+        }
+    );
+    assert_eq!(
+        store
+            .archived(&owner(0), second, &ref_id)
+            .unwrap()
+            .as_deref(),
+        Some(CONTENT)
+    );
+    assert_eq!(
+        store.expire(at(4_000)).unwrap(),
+        Expired {
+            branches: 1,
+            records: 1
+        }
+    );
+}
+
+pub fn purged_records_read_as_missing(store: impl ProjectionStore) {
+    let (o, entry) = archived(1, 2, CONTENT);
+    let ref_id = entry.ref_id;
+    let id = store.create(root(owner(0), chain(&[1, 2]))).unwrap();
+    store
+        .advance(id, Epoch::ZERO, vec![o.clone()], vec![entry])
+        .unwrap();
+
+    assert!(!store.purge(&owner(1), &ref_id).unwrap());
+    assert!(store.archived(&owner(0), id, &ref_id).unwrap().is_some());
+    assert!(store.purge(&owner(0), &ref_id).unwrap());
+    assert!(!store.purge(&owner(0), &ref_id).unwrap());
+
+    assert_eq!(store.archived(&owner(0), id, &ref_id).unwrap(), None);
+    assert_eq!(store.branch(id).unwrap().boundaries[0].overrides, [o]);
 }

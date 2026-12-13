@@ -19,8 +19,8 @@ use config::{Config, Mode};
 use ctx_reap_core::{
     Policy, Protocol,
     projection::{
-        BranchId, Digest, Epoch, EpochRequest, Owner, OwnerKey, ProjectionStore, Projector,
-        StoreError, estimate_tokens,
+        BranchId, Digest, Epoch, EpochRequest, Expired, Owner, OwnerKey, ProjectionStore,
+        Projector, StoreError, estimate_tokens,
     },
 };
 use ctx_reap_store::SqliteProjectionStore;
@@ -105,8 +105,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
             let path = epochs.database_path()?;
             let store = SqliteProjectionStore::open(&path)
                 .map_err(|err| format!("projection store {}: {err}", path.display()))?;
+            let store: Box<dyn ProjectionStore + Send + Sync> = Box::new(store);
             let state = Arc::new(Epochs {
-                projector: Projector::new(Box::new(store), policy, advance),
+                projector: Projector::new(store, policy, advance)
+                    .archive_outputs(epochs.archive_outputs),
                 owner_key,
             });
             if let Some(retention) = epochs.branch_retention() {
@@ -143,8 +145,17 @@ fn spawn_expiry(epochs: Arc<Epochs>, retention: Duration) {
                 .checked_sub(retention)
                 .unwrap_or(SystemTime::UNIX_EPOCH);
             match tokio::task::spawn_blocking(move || epochs.projector.expire(cutoff)).await {
-                Ok(Ok(0)) => {}
-                Ok(Ok(branches)) => tracing::info!(branches, "expired unused branches"),
+                Ok(Ok(Expired {
+                    branches: 0,
+                    records: 0,
+                })) => {}
+                Ok(Ok(Expired { branches, records })) => {
+                    tracing::info!(
+                        branches,
+                        records,
+                        "expired unused branches and archived outputs"
+                    );
+                }
                 Ok(Err(err)) => tracing::warn!(%err, "branch expiry failed"),
                 Err(err) => tracing::warn!(%err, "branch expiry task failed"),
             }
@@ -421,6 +432,15 @@ async fn project_body(
             return (bytes, None);
         }
     };
+    if let Some(err) = &projection.advance_error {
+        tracing::warn!(
+            route,
+            branch = projection.branch.0,
+            epoch = projection.epoch.0,
+            %err,
+            "advance failed; forwarding the current epoch"
+        );
+    }
     if let Some(advance) = projection.advance {
         tracing::info!(
             route,
@@ -485,11 +505,30 @@ fn strip_hop_headers(headers: &mut HeaderMap) {
 mod tests {
     use std::sync::Mutex;
 
-    use ctx_reap_core::projection::{AdvancePolicy, MemoryProjectionStore};
+    use ctx_reap_core::projection::{
+        AdvancePolicy, MemoryProjectionStore, Recall, RefId, digest_chain,
+    };
 
     use super::*;
 
     type Captured = Arc<Mutex<Vec<(HeaderMap, Value)>>>;
+
+    struct TempDir(std::path::PathBuf);
+
+    impl TempDir {
+        fn new(name: &str) -> Self {
+            let dir =
+                std::env::temp_dir().join(format!("ctx-reap-proxy-{}-{name}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            Self(dir)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
 
     async fn serve(router: Router) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -499,10 +538,13 @@ mod tests {
     }
 
     async fn epoch_proxy() -> (String, Captured) {
-        epoch_proxy_over(Box::new(MemoryProjectionStore::new())).await
+        let (proxy, captured, _) = epoch_proxy_over(Box::new(MemoryProjectionStore::new())).await;
+        (proxy, captured)
     }
 
-    async fn epoch_proxy_over(store: Box<dyn ProjectionStore + Send + Sync>) -> (String, Captured) {
+    async fn epoch_proxy_over(
+        store: Box<dyn ProjectionStore + Send + Sync>,
+    ) -> (String, Captured, Arc<Epochs>) {
         let captured = Captured::default();
         let sink = Arc::clone(&captured);
         let upstream = Router::new().fallback(move |headers: HeaderMap, body: Bytes| {
@@ -536,17 +578,32 @@ mod tests {
                 min_reduction: 10,
                 cache_retention: Duration::from_secs(300),
             },
-        );
+        )
+        .archive_outputs(true);
+        let epochs = Arc::new(Epochs {
+            projector,
+            owner_key: OwnerKey::from_bytes([0; 32]),
+        });
         let proxy = Proxy {
             client: Client::new(),
             upstream_base: Url::parse(&format!("{}/v1", serve(upstream).await)).unwrap(),
             max_request_bytes: 1 << 20,
-            collection: Collection::Epochs(Arc::new(Epochs {
-                projector,
-                owner_key: OwnerKey::from_bytes([0; 32]),
-            })),
+            collection: Collection::Epochs(Arc::clone(&epochs)),
         };
-        (serve(app(proxy)).await, captured)
+        (serve(app(proxy)).await, captured, epochs)
+    }
+
+    fn receipt_refs(messages: &Value) -> Vec<RefId> {
+        messages
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|message| {
+                let text = message["content"].as_str()?;
+                let start = text.find("ref_id ")? + "ref_id ".len();
+                RefId::parse(text.get(start..start + 32)?)
+            })
+            .collect()
     }
 
     /// the mock provider counts twice the proxy's uncalibrated estimate
@@ -668,26 +725,76 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn epoch_state_survives_a_restart() {
-        let dir =
-            std::env::temp_dir().join(format!("ctx-reap-proxy-{}-restart", std::process::id()));
-        let path = dir.join("projections.sqlite3");
+    async fn epoch_state_and_archive_survive_a_restart() {
+        let dir = TempDir::new("restart");
+        let path = dir.0.join("projections.sqlite3");
         let open = || Box::new(SqliteProjectionStore::open(&path).unwrap());
 
-        let (before, captured) = epoch_proxy_over(open()).await;
+        let (before, captured, _) = epoch_proxy_over(open()).await;
         send(&before, &history(3), "Bearer a", "c1", Some("0")).await;
         let projected = captured.lock().unwrap()[0].1["messages"].clone();
+        let refs = receipt_refs(&projected);
+        assert_eq!(refs.len(), 2);
 
-        let (after, captured) = epoch_proxy_over(open()).await;
+        let (after, captured, epochs) = epoch_proxy_over(open()).await;
         let resumed = send(&after, &history(4), "Bearer a", "c1", None).await;
         let messages = captured.lock().unwrap()[0].1["messages"].clone();
-        std::fs::remove_dir_all(&dir).unwrap();
 
         assert_eq!(reported(&resumed, "x-ctx-reap-epoch"), "1");
         assert_eq!(
             messages.as_array().unwrap()[..12],
             projected.as_array().unwrap()[..]
         );
+        let owner = epochs.owner_key.owner(Some(b"Bearer a"), Some(b"c1"));
+        let branch = epochs
+            .projector
+            .store()
+            .longest_match(&owner, &digest_chain(messages.as_array().unwrap()))
+            .unwrap()
+            .unwrap()
+            .branch
+            .id;
+        assert_eq!(
+            epochs.projector.recall(&owner, branch, &refs[0]).unwrap(),
+            Recall::Original(
+                history(3)["messages"][2]["content"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn failed_archive_write_forwards_the_original_output_without_receipts() {
+        let dir = TempDir::new("archive-failure");
+        let path = dir.0.join("projections.sqlite3");
+        let (proxy, captured, _) =
+            epoch_proxy_over(Box::new(SqliteProjectionStore::open(&path).unwrap())).await;
+        let sql = |batch: &str| {
+            rusqlite::Connection::open(&path)
+                .unwrap()
+                .execute_batch(batch)
+                .unwrap();
+        };
+        let forwarded = |n: usize| captured.lock().unwrap()[n].1.clone();
+        sql("CREATE TRIGGER fail_archive BEFORE INSERT ON archive
+             BEGIN SELECT RAISE(ABORT, 'disk full'); END;");
+
+        let failed = send(&proxy, &history(3), "Bearer a", "c1", Some("0")).await;
+        assert_eq!(failed.status(), StatusCode::OK);
+        assert_eq!(reported(&failed, "x-ctx-reap-epoch"), "0");
+        assert_eq!(reported(&failed, "x-ctx-reap-receipts"), "0");
+        assert_eq!(forwarded(0), history(3));
+
+        sql("DROP TRIGGER fail_archive;");
+        let committed = send(&proxy, &history(3), "Bearer a", "c1", Some("0")).await;
+        assert_eq!(reported(&committed, "x-ctx-reap-epoch"), "1");
+        assert_eq!(receipt_refs(&forwarded(1)["messages"]).len(), 2);
+
+        let retried = send(&proxy, &history(3), "Bearer a", "c1", Some("0")).await;
+        assert_eq!(reported(&retried, "x-ctx-reap-epoch"), "1");
+        assert_eq!(forwarded(2), forwarded(1));
     }
 
     #[tokio::test]

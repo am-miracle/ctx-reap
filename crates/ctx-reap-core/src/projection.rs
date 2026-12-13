@@ -1,6 +1,7 @@
 //! branch state for epoch-mode prompt projections
 
 mod advance;
+mod archive;
 #[cfg(any(test, feature = "conformance"))]
 pub mod conformance;
 mod memory;
@@ -15,6 +16,7 @@ use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 
 pub use advance::{Advance, AdvanceInput, AdvancePolicy, Trigger};
+pub use archive::{ArchiveEntry, Recall, RefId, check_archive, exchange_digests};
 pub use memory::MemoryProjectionStore;
 pub use owner::{OWNER_KEY_LEN, OwnerKey};
 pub use projector::{EpochRequest, Projection, Projector, estimate_tokens};
@@ -103,6 +105,8 @@ pub struct Override {
     pub position: usize,
     pub original: Digest,
     pub messages: Vec<Value>,
+    /// the archived original output the receipt in `messages` refers to
+    pub archived: Option<RefId>,
 }
 
 /// overrides committed when the branch entered `epoch`
@@ -168,6 +172,12 @@ pub struct Match {
     pub shared: usize,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Expired {
+    pub branches: usize,
+    pub records: usize,
+}
+
 #[derive(Debug)]
 pub enum StoreError {
     UnknownBranch(BranchId),
@@ -175,6 +185,7 @@ pub enum StoreError {
     StaleEpoch { expected: Epoch, actual: Epoch },
     InvalidOverride { position: usize },
     InvalidBoundaries,
+    InvalidArchive,
     Backend(Box<dyn std::error::Error + Send + Sync>),
 }
 
@@ -197,6 +208,7 @@ impl fmt::Display for StoreError {
             Self::InvalidBoundaries => {
                 f.write_str("boundaries must number epochs from 1 and match the chain")
             }
+            Self::InvalidArchive => f.write_str("archive entries must match the overrides"),
             Self::Backend(error) => write!(f, "projection store backend: {error}"),
         }
     }
@@ -230,21 +242,36 @@ pub trait ProjectionStore {
         digests: &[Digest],
     ) -> Result<(), StoreError>;
 
-    /// commits `overrides` as the boundary into the next epoch and returns it
+    /// commits `overrides` as the boundary into the next epoch together with the
+    /// archive entries they reference, and returns the new epoch; archiving an
+    /// entry the store already holds keeps the stored copy
     fn advance(
         &self,
         id: BranchId,
         expected: Epoch,
         overrides: Vec<Override>,
+        archive: Vec<ArchiveEntry>,
     ) -> Result<Epoch, StoreError>;
+
+    /// the archived output, if `owner` owns `branch` and one of its overrides refers to it
+    fn archived(
+        &self,
+        owner: &Owner,
+        branch: BranchId,
+        ref_id: &RefId,
+    ) -> Result<Option<String>, StoreError>;
+
+    /// deletes the owner's archived output while receipts may still refer to it
+    fn purge(&self, owner: &Owner, ref_id: &RefId) -> Result<bool, StoreError>;
 
     /// records the definitions and time of the latest request on the branch
     fn touch(&self, id: BranchId, definitions: Digest, at: SystemTime) -> Result<(), StoreError>;
 
     fn set_calibration(&self, id: BranchId, calibration: f64) -> Result<(), StoreError>;
 
-    /// deletes branches last used before `unused_since` and returns how many
-    fn expire(&self, unused_since: SystemTime) -> Result<usize, StoreError>;
+    /// deletes branches last used before `unused_since`, then archived outputs no
+    /// remaining override refers to
+    fn expire(&self, unused_since: SystemTime) -> Result<Expired, StoreError>;
 }
 
 impl<S: ProjectionStore + ?Sized> ProjectionStore for Box<S> {
@@ -274,8 +301,22 @@ impl<S: ProjectionStore + ?Sized> ProjectionStore for Box<S> {
         id: BranchId,
         expected: Epoch,
         overrides: Vec<Override>,
+        archive: Vec<ArchiveEntry>,
     ) -> Result<Epoch, StoreError> {
-        (**self).advance(id, expected, overrides)
+        (**self).advance(id, expected, overrides, archive)
+    }
+
+    fn archived(
+        &self,
+        owner: &Owner,
+        branch: BranchId,
+        ref_id: &RefId,
+    ) -> Result<Option<String>, StoreError> {
+        (**self).archived(owner, branch, ref_id)
+    }
+
+    fn purge(&self, owner: &Owner, ref_id: &RefId) -> Result<bool, StoreError> {
+        (**self).purge(owner, ref_id)
     }
 
     fn touch(&self, id: BranchId, definitions: Digest, at: SystemTime) -> Result<(), StoreError> {
@@ -286,7 +327,7 @@ impl<S: ProjectionStore + ?Sized> ProjectionStore for Box<S> {
         (**self).set_calibration(id, calibration)
     }
 
-    fn expire(&self, unused_since: SystemTime) -> Result<usize, StoreError> {
+    fn expire(&self, unused_since: SystemTime) -> Result<Expired, StoreError> {
         (**self).expire(unused_since)
     }
 }

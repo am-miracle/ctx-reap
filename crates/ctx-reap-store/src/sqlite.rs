@@ -4,8 +4,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use ctx_reap_core::projection::{
-    Boundary, Branch, BranchId, Digest, Epoch, Match, NewBranch, Override, Owner, ProjectionStore,
-    StoreError, check_boundaries, check_overrides,
+    ArchiveEntry, Boundary, Branch, BranchId, Digest, Epoch, Expired, Match, NewBranch, Override,
+    Owner, ProjectionStore, RefId, StoreError, check_archive, check_boundaries, check_overrides,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use sha2::{Digest as _, Sha256};
@@ -40,10 +40,23 @@ CREATE TABLE overrides (
 ) WITHOUT ROWID;
 ";
 
+// overrides pin the archived outputs they refer to; there is no foreign key, so a
+// purged record leaves its receipts in place and reads as unavailable
+const ARCHIVE: &str = "
+CREATE TABLE archive (
+    ref BLOB NOT NULL UNIQUE,
+    owner BLOB NOT NULL,
+    content BLOB NOT NULL
+);
+ALTER TABLE overrides ADD COLUMN archived BLOB;
+CREATE INDEX overrides_archived ON overrides (archived) WHERE archived IS NOT NULL;
+";
+
 /// the schema version is the number of migrations applied
 const MIGRATIONS: &[&str] = &[
     SCHEMA_V1,
     "ALTER TABLE branches ADD COLUMN calibration REAL;",
+    ARCHIVE,
 ];
 
 pub struct SqliteProjectionStore {
@@ -251,13 +264,15 @@ impl ProjectionStore for SqliteProjectionStore {
         id: BranchId,
         expected: Epoch,
         overrides: Vec<Override>,
+        archive: Vec<ArchiveEntry>,
     ) -> Result<Epoch, StoreError> {
+        check_archive(&overrides, &archive)?;
         self.transaction(TransactionBehavior::Immediate, |tx| {
-            let epoch: i64 = tx
+            let (epoch, owner): (i64, Vec<u8>) = tx
                 .query_row(
-                    "SELECT epoch FROM branches WHERE id = ?1",
+                    "SELECT epoch, owner FROM branches WHERE id = ?1",
                     [row_id(id)],
-                    |row| row.get(0),
+                    |row| Ok((row.get(0)?, row.get(1)?)),
                 )
                 .optional()
                 .sql()?
@@ -267,6 +282,21 @@ impl ProjectionStore for SqliteProjectionStore {
                 return Err(StoreError::StaleEpoch { expected, actual });
             }
             check_overrides(&load_chain(tx, row_id(id))?, &overrides)?;
+            let mut insert = tx
+                .prepare_cached(
+                    "INSERT INTO archive (ref, owner, content) VALUES (?1, ?2, ?3)
+                     ON CONFLICT (ref) DO NOTHING",
+                )
+                .sql()?;
+            for entry in &archive {
+                insert
+                    .execute(params![
+                        &entry.ref_id.0[..],
+                        &owner,
+                        entry.content.as_bytes()
+                    ])
+                    .sql()?;
+            }
             let next = actual.next();
             insert_overrides(tx, row_id(id), next, &overrides)?;
             tx.execute(
@@ -275,6 +305,43 @@ impl ProjectionStore for SqliteProjectionStore {
             )
             .sql()?;
             Ok(next)
+        })
+    }
+
+    fn archived(
+        &self,
+        owner: &Owner,
+        branch: BranchId,
+        ref_id: &RefId,
+    ) -> Result<Option<String>, StoreError> {
+        self.transaction(TransactionBehavior::Deferred, |tx| {
+            let content: Option<Vec<u8>> = tx
+                .query_row(
+                    "SELECT a.content FROM archive a
+                     WHERE a.ref = ?1 AND a.owner = ?2 AND EXISTS (
+                         SELECT 1 FROM overrides o JOIN branches b ON b.id = o.branch
+                         WHERE o.archived = a.ref AND o.branch = ?3 AND b.owner = a.owner
+                     )",
+                    params![&ref_id.0[..], &owner.0.0[..], row_id(branch)],
+                    |row| row.get(0),
+                )
+                .optional()
+                .sql()?;
+            content
+                .map(|bytes| String::from_utf8(bytes).map_err(backend))
+                .transpose()
+        })
+    }
+
+    fn purge(&self, owner: &Owner, ref_id: &RefId) -> Result<bool, StoreError> {
+        self.transaction(TransactionBehavior::Immediate, |tx| {
+            let deleted = tx
+                .execute(
+                    "DELETE FROM archive WHERE ref = ?1 AND owner = ?2",
+                    params![&ref_id.0[..], &owner.0.0[..]],
+                )
+                .sql()?;
+            Ok(deleted > 0)
         })
     }
 
@@ -309,13 +376,23 @@ impl ProjectionStore for SqliteProjectionStore {
         })
     }
 
-    fn expire(&self, unused_since: SystemTime) -> Result<usize, StoreError> {
+    fn expire(&self, unused_since: SystemTime) -> Result<Expired, StoreError> {
         self.transaction(TransactionBehavior::Immediate, |tx| {
-            tx.execute(
-                "DELETE FROM branches WHERE last_used < ?1",
-                [nanos(unused_since)],
-            )
-            .sql()
+            let branches = tx
+                .execute(
+                    "DELETE FROM branches WHERE last_used < ?1",
+                    [nanos(unused_since)],
+                )
+                .sql()?;
+            let records = tx
+                .execute(
+                    "DELETE FROM archive WHERE NOT EXISTS (
+                         SELECT 1 FROM overrides WHERE archived = archive.ref
+                     )",
+                    [],
+                )
+                .sql()?;
+            Ok(Expired { branches, records })
         })
     }
 }
@@ -338,6 +415,12 @@ fn time(nanos: i64) -> SystemTime {
 fn bytes(value: Vec<u8>) -> Result<[u8; 32], StoreError> {
     value.try_into().map_err(|value: Vec<u8>| {
         StoreError::Backend(format!("stored digest has {} bytes, expected 32", value.len()).into())
+    })
+}
+
+fn ref_id(value: Vec<u8>) -> Result<RefId, StoreError> {
+    value.try_into().map(RefId).map_err(|value: Vec<u8>| {
+        StoreError::Backend(format!("stored ref_id has {} bytes, expected 16", value.len()).into())
     })
 }
 
@@ -383,8 +466,8 @@ fn insert_overrides(
 ) -> Result<(), StoreError> {
     let mut insert = tx
         .prepare_cached(
-            "INSERT INTO overrides (branch, epoch, position, original, messages)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
+            "INSERT INTO overrides (branch, epoch, position, original, messages, archived)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         )
         .sql()?;
     for o in overrides {
@@ -395,7 +478,8 @@ fn insert_overrides(
                 epoch.0 as i64,
                 o.position as i64,
                 &o.original.0[..],
-                messages
+                messages,
+                o.archived.as_ref().map(|ref_id| &ref_id.0[..])
             ])
             .sql()?;
     }
@@ -439,7 +523,7 @@ fn load_branch(tx: &Transaction, id: i64) -> Result<Branch, StoreError> {
         .collect();
     let mut select = tx
         .prepare_cached(
-            "SELECT epoch, position, original, messages FROM overrides
+            "SELECT epoch, position, original, messages, archived FROM overrides
              WHERE branch = ?1 ORDER BY epoch, position",
         )
         .sql()?;
@@ -450,11 +534,12 @@ fn load_branch(tx: &Transaction, id: i64) -> Result<Branch, StoreError> {
                 row.get::<_, i64>(1)?,
                 row.get::<_, Vec<u8>>(2)?,
                 row.get::<_, String>(3)?,
+                row.get::<_, Option<Vec<u8>>>(4)?,
             ))
         })
         .sql()?;
     for row in rows {
-        let (epoch, position, original, messages) = row.sql()?;
+        let (epoch, position, original, messages, archived) = row.sql()?;
         let boundary = boundaries
             .get_mut((epoch as usize).wrapping_sub(1))
             .ok_or_else(|| StoreError::Backend("override beyond the branch epoch".into()))?;
@@ -462,6 +547,7 @@ fn load_branch(tx: &Transaction, id: i64) -> Result<Branch, StoreError> {
             position: position as usize,
             original: Digest(bytes(original)?),
             messages: serde_json::from_str(&messages).map_err(backend)?,
+            archived: archived.map(ref_id).transpose()?,
         });
     }
 
@@ -489,6 +575,8 @@ mod tests {
             crate::SqliteProjectionStore::open_in_memory().unwrap()
         );
     }
+
+    const CONTENT: &str = "line\r\n\0 é 🦀 \u{7f} {\"n\": 1.50}";
 
     fn at(secs: u64) -> SystemTime {
         SystemTime::UNIX_EPOCH + Duration::from_secs(secs)
@@ -522,6 +610,11 @@ mod tests {
                         position: 2,
                         original: chain[2],
                         messages: vec![message, json!({"role": "assistant"})],
+                        archived: Some(RefId([4; 16])),
+                    }],
+                    vec![ArchiveEntry {
+                        ref_id: RefId([4; 16]),
+                        content: CONTENT.to_owned(),
                     }],
                 )
                 .unwrap();
@@ -533,6 +626,11 @@ mod tests {
 
         let store = SqliteProjectionStore::open(&path).unwrap();
         assert_eq!(store.branch(stored.id).unwrap(), stored);
+        let content = store
+            .archived(&owner, stored.id, &RefId([4; 16]))
+            .unwrap()
+            .unwrap();
+        assert_eq!(content.as_bytes(), CONTENT.as_bytes());
         let found = store.longest_match(&owner, &chain).unwrap().unwrap();
         assert_eq!((found.branch.id, found.shared), (stored.id, 5));
         assert_eq!(
@@ -563,14 +661,25 @@ mod tests {
                     position: 0,
                     original: chain[0],
                     messages: vec![],
+                    archived: Some(RefId([1; 16])),
+                }],
+                vec![ArchiveEntry {
+                    ref_id: RefId([1; 16]),
+                    content: CONTENT.to_owned(),
                 }],
             )
             .unwrap();
 
-        assert_eq!(store.expire(at(2)).unwrap(), 1);
+        assert_eq!(
+            store.expire(at(2)).unwrap(),
+            Expired {
+                branches: 1,
+                records: 1
+            }
+        );
 
         let raw = Connection::open(&path).unwrap();
-        for table in ["branches", "chain", "overrides"] {
+        for table in ["branches", "chain", "overrides", "archive"] {
             let rows: i64 = raw
                 .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
                     row.get(0)
@@ -589,10 +698,13 @@ mod tests {
             let raw = Connection::open(&path).unwrap();
             raw.execute_batch(SCHEMA_V1).unwrap();
             raw.pragma_update(None, "user_version", 1).unwrap();
-            raw.execute(
+            raw.execute_batch(
                 "INSERT INTO branches (owner, length, epoch, definitions, last_used)
-                 VALUES (?1, 0, 0, ?1, 5)",
-                [&[0u8; 32][..]],
+                 VALUES (zeroblob(32), 1, 1, zeroblob(32), 5);
+                 INSERT INTO chain (branch, position, digest, prefix)
+                 VALUES (1, 0, zeroblob(32), zeroblob(32));
+                 INSERT INTO overrides (branch, epoch, position, original, messages)
+                 VALUES (1, 1, 0, zeroblob(32), '[]');",
             )
             .unwrap();
         }
@@ -600,6 +712,11 @@ mod tests {
         let store = SqliteProjectionStore::open(&path).unwrap();
         let id = BranchId(1);
         assert_eq!(store.branch(id).unwrap().calibration, None);
+        assert!(
+            store.branch(id).unwrap().boundaries[0].overrides[0]
+                .archived
+                .is_none()
+        );
         store.set_calibration(id, 1.2).unwrap();
         assert_eq!(store.branch(id).unwrap().calibration, Some(1.2));
         let version: i64 = Connection::open(&path)
@@ -607,6 +724,55 @@ mod tests {
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
         assert_eq!(version, MIGRATIONS.len() as i64);
+    }
+
+    #[test]
+    fn a_failed_archive_write_rolls_back_the_boundary() {
+        let dir = TempDir::new("sqlite-archive-failure");
+        let path = dir.0.join("projections.sqlite3");
+        let store = SqliteProjectionStore::open(&path).unwrap();
+        let chain = vec![Digest([1; 32]), Digest([2; 32])];
+        let id = store
+            .create(NewBranch::root(
+                Owner(Digest([0; 32])),
+                chain.clone(),
+                chain[0],
+                at(1),
+            ))
+            .unwrap();
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER fail_archive BEFORE INSERT ON archive
+                 BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+            )
+            .unwrap();
+        let advance = || {
+            store.advance(
+                id,
+                Epoch::ZERO,
+                vec![Override {
+                    position: 1,
+                    original: chain[1],
+                    messages: vec![],
+                    archived: Some(RefId([2; 16])),
+                }],
+                vec![ArchiveEntry {
+                    ref_id: RefId([2; 16]),
+                    content: CONTENT.to_owned(),
+                }],
+            )
+        };
+
+        assert!(matches!(advance(), Err(StoreError::Backend(_))));
+        let branch = store.branch(id).unwrap();
+        assert_eq!((branch.epoch, branch.boundaries), (Epoch::ZERO, vec![]));
+
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch("DROP TRIGGER fail_archive;")
+            .unwrap();
+        assert_eq!(advance().unwrap(), Epoch(1));
     }
 
     #[test]
@@ -645,7 +811,7 @@ mod tests {
                 .map(|_| {
                     scope.spawn(|| {
                         let store = SqliteProjectionStore::open(&path).unwrap();
-                        store.advance(id, Epoch::ZERO, vec![]).is_ok()
+                        store.advance(id, Epoch::ZERO, vec![], vec![]).is_ok()
                     })
                 })
                 .collect();

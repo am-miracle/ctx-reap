@@ -39,6 +39,8 @@ pub struct Collection {
 pub struct Epochs {
     pub owner_key_path: Option<PathBuf>,
     pub database_path: Option<PathBuf>,
+    /// keeps each output a receipt replaces in the database
+    pub archive_outputs: bool,
     /// zero keeps branches forever
     pub retain_branches_secs: u64,
     pub high_watermark_tokens: u64,
@@ -74,6 +76,7 @@ impl Default for Epochs {
         Self {
             owner_key_path: None,
             database_path: None,
+            archive_outputs: false,
             retain_branches_secs: 7 * 24 * 60 * 60,
             high_watermark_tokens: 100_000,
             low_watermark_tokens: 60_000,
@@ -96,8 +99,12 @@ impl Epochs {
         })
     }
 
+    /// defaults to `owner.key` beside the database
     pub fn owner_key_path(&self) -> Result<PathBuf, &'static str> {
-        state_path(self.owner_key_path.as_ref(), "owner.key")
+        match &self.owner_key_path {
+            Some(path) => Ok(path.clone()),
+            None => Ok(self.database_path()?.with_file_name("owner.key")),
+        }
     }
 
     pub fn database_path(&self) -> Result<PathBuf, &'static str> {

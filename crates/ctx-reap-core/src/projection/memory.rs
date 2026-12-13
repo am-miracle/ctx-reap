@@ -1,10 +1,10 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::SystemTime;
 
 use super::{
-    Boundary, Branch, BranchId, Digest, Epoch, Match, NewBranch, Override, Owner, ProjectionStore,
-    StoreError, check_boundaries, check_overrides,
+    ArchiveEntry, Boundary, Branch, BranchId, Digest, Epoch, Expired, Match, NewBranch, Override,
+    Owner, ProjectionStore, RefId, StoreError, check_archive, check_boundaries, check_overrides,
 };
 
 #[derive(Debug, Default)]
@@ -16,6 +16,7 @@ pub struct MemoryProjectionStore {
 struct State {
     next_id: u64,
     branches: BTreeMap<BranchId, Branch>,
+    archive: HashMap<RefId, (Owner, String)>,
 }
 
 impl MemoryProjectionStore {
@@ -114,6 +115,7 @@ impl ProjectionStore for MemoryProjectionStore {
         id: BranchId,
         expected: Epoch,
         overrides: Vec<Override>,
+        archive: Vec<ArchiveEntry>,
     ) -> Result<Epoch, StoreError> {
         let mut state = self.state();
         let branch = state.branch_mut(id)?;
@@ -124,12 +126,50 @@ impl ProjectionStore for MemoryProjectionStore {
             });
         }
         check_overrides(&branch.chain, &overrides)?;
+        check_archive(&overrides, &archive)?;
         branch.epoch = branch.epoch.next();
         branch.boundaries.push(Boundary {
             epoch: branch.epoch,
             overrides,
         });
-        Ok(branch.epoch)
+        let (epoch, owner) = (branch.epoch, branch.owner);
+        for entry in archive {
+            state
+                .archive
+                .entry(entry.ref_id)
+                .or_insert((owner, entry.content));
+        }
+        Ok(epoch)
+    }
+
+    fn archived(
+        &self,
+        owner: &Owner,
+        branch: BranchId,
+        ref_id: &RefId,
+    ) -> Result<Option<String>, StoreError> {
+        let state = self.state();
+        let reachable = state.branches.get(&branch).is_some_and(|b| {
+            b.owner == *owner && referenced(b).any(|archived| archived == *ref_id)
+        });
+        Ok(state
+            .archive
+            .get(ref_id)
+            .filter(|(stored, _)| reachable && stored == owner)
+            .map(|(_, content)| content.clone()))
+    }
+
+    fn purge(&self, owner: &Owner, ref_id: &RefId) -> Result<bool, StoreError> {
+        let mut state = self.state();
+        if state
+            .archive
+            .get(ref_id)
+            .is_some_and(|(stored, _)| stored == owner)
+        {
+            state.archive.remove(ref_id);
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     fn touch(&self, id: BranchId, definitions: Digest, at: SystemTime) -> Result<(), StoreError> {
@@ -145,14 +185,27 @@ impl ProjectionStore for MemoryProjectionStore {
         Ok(())
     }
 
-    fn expire(&self, unused_since: SystemTime) -> Result<usize, StoreError> {
-        let mut state = self.state();
-        let before = state.branches.len();
+    fn expire(&self, unused_since: SystemTime) -> Result<Expired, StoreError> {
+        let state = &mut *self.state();
+        let (branches, records) = (state.branches.len(), state.archive.len());
         state
             .branches
             .retain(|_, branch| branch.last_used >= unused_since);
-        Ok(before - state.branches.len())
+        let pinned: HashSet<_> = state.branches.values().flat_map(referenced).collect();
+        state.archive.retain(|ref_id, _| pinned.contains(ref_id));
+        Ok(Expired {
+            branches: branches - state.branches.len(),
+            records: records - state.archive.len(),
+        })
     }
+}
+
+fn referenced(branch: &Branch) -> impl Iterator<Item = RefId> + '_ {
+    branch
+        .boundaries
+        .iter()
+        .flat_map(|boundary| &boundary.overrides)
+        .filter_map(|o| o.archived)
 }
 
 #[cfg(test)]

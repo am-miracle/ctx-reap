@@ -6,10 +6,11 @@ use std::time::SystemTime;
 use serde_json::Value;
 
 use super::{
-    Advance, AdvanceInput, AdvancePolicy, Boundary, Branch, BranchId, Digest, Epoch, NewBranch,
-    Override, Owner, ProjectionStore, StoreError, digest_chain,
+    Advance, AdvanceInput, AdvancePolicy, ArchiveEntry, Boundary, Branch, BranchId, Digest, Epoch,
+    Expired, NewBranch, Override, Owner, ProjectionStore, Recall, RefId, StoreError, digest_chain,
+    exchange_digests,
 };
-use crate::{Policy, Protocol, closed_exchanges, compacted_output};
+use crate::{Policy, Protocol, closed_exchanges, compactable_output, receipt, with_receipt};
 
 #[derive(Clone, Copy, Debug)]
 pub struct EpochRequest<'a> {
@@ -28,7 +29,11 @@ pub struct EpochRequest<'a> {
 pub struct Projection {
     pub branch: BranchId,
     pub epoch: Epoch,
+    /// the advance committed for this request
     pub advance: Option<Advance>,
+    /// why an advance the policy chose was not committed; the projection stays on
+    /// the current epoch and carries no receipt for it
+    pub advance_error: Option<String>,
     pub items: Vec<Value>,
     /// overrides in effect, each replacing one original item
     pub receipts: usize,
@@ -49,6 +54,7 @@ pub struct Projector<S> {
     store: S,
     compaction: Policy,
     policy: AdvancePolicy,
+    archive: bool,
     // resolving, evaluating and committing must not interleave between requests,
     // or two requests could advance the same branch from the same epoch
     lock: Mutex<()>,
@@ -56,6 +62,7 @@ pub struct Projector<S> {
 
 struct Candidate {
     overrides: Vec<Override>,
+    archive: Vec<ArchiveEntry>,
     saved_tokens: u64,
 }
 
@@ -65,18 +72,38 @@ impl<S: ProjectionStore> Projector<S> {
             store,
             compaction,
             policy,
+            archive: false,
             lock: Mutex::new(()),
         }
+    }
+
+    /// archives each output a new receipt replaces, in the same commit as the receipt
+    pub fn archive_outputs(mut self, archive: bool) -> Self {
+        self.archive = archive;
+        self
     }
 
     pub fn store(&self) -> &S {
         &self.store
     }
 
-    /// deletes branches last used before `unused_since` without racing a request
-    pub fn expire(&self, unused_since: SystemTime) -> Result<usize, StoreError> {
+    /// deletes branches last used before `unused_since`, and the archived outputs only
+    /// they referred to, without racing a request
+    pub fn expire(&self, unused_since: SystemTime) -> Result<Expired, StoreError> {
         let _guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
         self.store.expire(unused_since)
+    }
+
+    pub fn recall(
+        &self,
+        owner: &Owner,
+        branch: BranchId,
+        ref_id: &RefId,
+    ) -> Result<Recall, StoreError> {
+        Ok(self
+            .store
+            .archived(owner, branch, ref_id)?
+            .map_or(Recall::Unavailable, Recall::Original))
     }
 
     /// folds the provider's reported prompt tokens for a request estimated at
@@ -130,16 +157,37 @@ impl<S: ProjectionStore> Projector<S> {
             definitions_changed: branch.definitions != request.definitions,
             requested: request.requested,
         });
-        if let Some(advance) = advance {
-            let overrides = candidates
-                .into_iter()
-                .take(advance.exchanges)
-                .flat_map(|candidate| candidate.overrides)
-                .collect();
-            self.store.advance(branch.id, branch.epoch, overrides)?;
-            branch = self.store.branch(branch.id)?;
-            items = apply(request.items, &branch.boundaries);
-        }
+        let mut advance_error = None;
+        let advance = match advance {
+            Some(advance) => {
+                let (mut overrides, mut archive) = (Vec::new(), Vec::new());
+                for candidate in candidates.into_iter().take(advance.exchanges) {
+                    overrides.extend(candidate.overrides);
+                    archive.extend(candidate.archive);
+                }
+                match self
+                    .store
+                    .advance(branch.id, branch.epoch, overrides, archive)
+                {
+                    Ok(_) => {
+                        branch = self.store.branch(branch.id)?;
+                        items = apply(request.items, &branch.boundaries);
+                        Some(advance)
+                    }
+                    // another process sharing the store committed first; use its projection
+                    Err(StoreError::StaleEpoch { .. }) => {
+                        branch = self.store.branch(branch.id)?;
+                        items = apply(request.items, &branch.boundaries);
+                        None
+                    }
+                    Err(error) => {
+                        advance_error = Some(error.to_string());
+                        None
+                    }
+                }
+            }
+            None => None,
+        };
         self.store
             .touch(branch.id, request.definitions, request.now)?;
 
@@ -151,6 +199,7 @@ impl<S: ProjectionStore> Projector<S> {
             branch: branch.id,
             epoch: branch.epoch,
             advance,
+            advance_error,
             omitted_bytes: serialized_len(request.items).saturating_sub(serialized_len(&items)),
             items,
             receipts,
@@ -206,27 +255,50 @@ impl<S: ProjectionStore> Projector<S> {
         let eligible = exchanges
             .len()
             .saturating_sub(self.compaction.retain_recent_exchanges);
+        let sources = if self.archive && eligible > 0 {
+            exchange_digests(chain)
+        } else {
+            Vec::new()
+        };
         exchanges[..eligible]
             .iter()
-            .filter_map(|positions| {
+            .filter_map(|exchange| {
                 let mut omitted = 0;
-                let overrides: Vec<_> = positions
+                let mut archive = Vec::new();
+                let overrides: Vec<_> = exchange
+                    .outputs
                     .iter()
                     .filter(|position| !overridden.contains_key(position))
                     .filter_map(|&position| {
                         let item = &request.items[position];
-                        let (compacted, saved) =
-                            compacted_output(item, request.protocol, self.compaction)?;
+                        let output = compactable_output(item, request.protocol, self.compaction)?;
+                        let archived = sources
+                            .get(exchange.start)
+                            .map(|source| RefId::derive(&request.owner, source, position, output));
+                        let (compacted, saved) = with_receipt(
+                            item,
+                            request.protocol,
+                            output.len(),
+                            receipt(output.len(), archived.as_ref()),
+                        )?;
+                        if let Some(ref_id) = archived {
+                            archive.push(ArchiveEntry {
+                                ref_id,
+                                content: output.to_owned(),
+                            });
+                        }
                         omitted += saved;
                         Some(Override {
                             position,
                             original: chain[position],
                             messages: vec![compacted],
+                            archived,
                         })
                     })
                     .collect();
                 (!overrides.is_empty()).then_some(Candidate {
                     overrides,
+                    archive,
                     saved_tokens: omitted as u64 / 4,
                 })
             })
@@ -613,6 +685,67 @@ mod tests {
         assert_eq!(
             projector.store().branch(fork.branch).unwrap().calibration,
             Some(2.0)
+        );
+    }
+
+    fn ref_ids(projection: &Projection) -> Vec<RefId> {
+        projection
+            .items
+            .iter()
+            .filter_map(|item| {
+                let text = item["content"].as_str()?;
+                let start = text.find("ref_id ")? + "ref_id ".len();
+                RefId::parse(text.get(start..start + 32)?)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn archived_receipts_name_refs_that_recall_the_exact_output() {
+        let projector = projector(1, u64::MAX).archive_outputs(true);
+        let mut items = history(3);
+        items[2]["content"] = json!(format!("{}é\r\n🦀", "tool result ".repeat(40)));
+
+        let first = project(&projector, requested(&items, 0));
+        let refs = ref_ids(&first);
+        assert_eq!(refs.len(), 2);
+        assert_ne!(refs[0], refs[1]);
+        for (ref_id, position) in refs.iter().zip([2, 6]) {
+            assert_eq!(
+                projector.recall(&OWNER, first.branch, ref_id).unwrap(),
+                Recall::Original(items[position]["content"].as_str().unwrap().to_owned())
+            );
+        }
+
+        let retry = project(&projector, requested(&items, 0));
+        assert_eq!((retry.advance, retry.epoch), (None, Epoch(1)));
+        assert_eq!(retry.items, first.items);
+
+        let mut early_edit = items.clone();
+        early_edit[4] = json!({"role": "user", "content": "edited"});
+        let fork = project(&projector, request(&early_edit));
+        let other = Owner(Digest([9; 32]));
+        for (owner, branch) in [(OWNER, fork.branch), (other, first.branch)] {
+            assert_eq!(
+                projector.recall(&owner, branch, &refs[0]).unwrap(),
+                Recall::Unavailable
+            );
+        }
+    }
+
+    #[test]
+    fn receipts_without_an_archive_carry_no_ref() {
+        let projector = projector(1, u64::MAX);
+
+        let projection = project(&projector, requested(&history(3), 0));
+
+        assert_eq!(projection.receipts, 2);
+        assert!(ref_ids(&projection).is_empty());
+        assert!(
+            projection.items[2]["content"]
+                .as_str()
+                .unwrap()
+                .contains("omitted")
         );
     }
 
