@@ -120,7 +120,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
             let store: Box<dyn ProjectionStore + Send + Sync> = Box::new(store);
             let state = Arc::new(Epochs {
                 projector: Projector::new(store, policy, advance)
-                    .archive_outputs(epochs.archive_outputs),
+                    .archive_outputs(epochs.archive_outputs)
+                    .outline_sources(epochs.outline_limits()),
                 owner_key,
                 recall: epochs.recall_tool,
                 limits: epochs.recall_limits(),
@@ -559,6 +560,7 @@ mod tests {
     use std::collections::BTreeMap;
     use std::sync::Mutex;
 
+    use ctx_reap_core::outline::OutlineLimits;
     use ctx_reap_core::projection::{
         AdvancePolicy, MemoryProjectionStore, Recall, RefId, digest_chain,
     };
@@ -643,7 +645,8 @@ mod tests {
                 cache_retention: Duration::from_secs(300),
             },
         )
-        .archive_outputs(true);
+        .archive_outputs(true)
+        .outline_sources(Some(OutlineLimits::default()));
         let epochs = Arc::new(Epochs {
             projector,
             owner_key: OwnerKey::from_bytes([0; 32]),
@@ -1808,6 +1811,64 @@ mod tests {
         assert!(
             dropped_within(&dropped, Duration::from_secs(2)).await,
             "the continuation kept running after the client hung up"
+        );
+    }
+
+    #[tokio::test]
+    async fn outlines_a_source_read_and_recalls_lines_from_its_elided_bodies() {
+        let (proxy, upstream) = scripted_proxy(RecallLimits::default()).await;
+        let source: String = (0..6)
+            .map(|n| {
+                format!(
+                    "/// Adds {n}.\npub fn add_{n}(x: u64) -> u64 {{\n{}    x + {n}\n}}\n\n",
+                    "    let unused = x * 2;\n".repeat(8)
+                )
+            })
+            .collect();
+        let read = tool_call("read", "read_file", r#"{"path":"src/add.rs"}"#);
+        let mut body = history(1);
+        let messages = body["messages"].as_array_mut().unwrap();
+        messages.splice(
+            0..0,
+            [
+                json!({"role": "user", "content": "read src/add.rs"}),
+                assistant(None, std::slice::from_ref(&read)),
+                json!({"role": "tool", "tool_call_id": "read", "content": source}),
+                json!({"role": "assistant", "content": "read it"}),
+            ],
+        );
+        upstream.then(completion("c0", assistant(Some("ok"), &[]), 10));
+        send(&proxy, &body, "Bearer a", "c1", Some("0"))
+            .await
+            .bytes()
+            .await
+            .unwrap();
+
+        let forwarded = upstream.body(0);
+        let outlined = forwarded["messages"][2]["content"].as_str().unwrap();
+        assert!(outlined.starts_with("[ctx-reap: abbreviated Rust source of src/add.rs, 78 lines"));
+        assert!(outlined.contains("pub fn add_1(x: u64) -> u64 { /* … lines 15-25 */ }"));
+        let refs = receipt_refs(&forwarded["messages"]);
+
+        let next = push(
+            &body,
+            &[
+                json!({"role": "assistant", "content": "ok"}),
+                json!({"role": "user", "content": "what does add_1 return?"}),
+            ],
+        );
+        upstream
+            .then(completion(
+                "c1",
+                assistant(None, &[recall_call("r", &refs[0], "x + 1")]),
+                100,
+            ))
+            .then(completion("c2", assistant(Some("x + 1"), &[]), 100));
+        chat(&proxy, &next).await;
+
+        assert_eq!(
+            tail(&upstream.body(2), 1)[0]["content"],
+            "[ctx-reap recall: 1 matching line]\n24:     x + 1\n"
         );
     }
 

@@ -2,6 +2,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use ctx_reap_core::outline::OutlineLimits;
 use ctx_reap_core::projection::AdvancePolicy;
 use ctx_reap_core::recall::RecallLimits;
 
@@ -42,6 +43,10 @@ pub struct Epochs {
     pub database_path: Option<PathBuf>,
     /// keeps each output a receipt replaces in the database
     pub archive_outputs: bool,
+    /// sends Python, TypeScript and Rust source outputs as outlines; requires archive_outputs
+    pub outline_sources: bool,
+    pub outline_max_source_bytes: usize,
+    pub outline_max_parse_ms: u64,
     /// offers the ctx_reap_recall tool; requires archive_outputs
     pub recall_tool: bool,
     pub recall_max_scan_bytes: usize,
@@ -81,10 +86,14 @@ impl Default for Collection {
 impl Default for Epochs {
     fn default() -> Self {
         let limits = RecallLimits::default();
+        let outline = OutlineLimits::default();
         Self {
             owner_key_path: None,
             database_path: None,
             archive_outputs: false,
+            outline_sources: false,
+            outline_max_source_bytes: outline.max_source_bytes,
+            outline_max_parse_ms: outline.max_parse_time.as_millis() as u64,
             recall_tool: false,
             recall_max_scan_bytes: limits.max_scan_bytes,
             recall_max_lines: limits.max_lines,
@@ -103,6 +112,9 @@ impl Epochs {
     pub fn policy(&self) -> Result<AdvancePolicy, &'static str> {
         if self.recall_tool && !self.archive_outputs {
             return Err("recall_tool requires archive_outputs");
+        }
+        if self.outline_sources && !self.archive_outputs {
+            return Err("outline_sources requires archive_outputs");
         }
         if self.low_watermark_tokens > self.high_watermark_tokens {
             return Err("low_watermark_tokens must not exceed high_watermark_tokens");
@@ -125,6 +137,14 @@ impl Epochs {
 
     pub fn database_path(&self) -> Result<PathBuf, &'static str> {
         state_path(self.database_path.as_ref(), "projections.sqlite3")
+    }
+
+    pub fn outline_limits(&self) -> Option<OutlineLimits> {
+        self.outline_sources.then(|| OutlineLimits {
+            max_source_bytes: self.outline_max_source_bytes,
+            max_parse_time: Duration::from_millis(self.outline_max_parse_ms),
+            ..OutlineLimits::default()
+        })
     }
 
     pub fn recall_limits(&self) -> RecallLimits {

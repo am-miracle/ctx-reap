@@ -1,5 +1,6 @@
 //! compacts tool results in chat and responses histories
 
+pub mod outline;
 pub mod projection;
 pub mod recall;
 
@@ -98,6 +99,33 @@ fn classify_chat(message: &Value) -> Item<'_> {
             .map_or(Item::Other, Item::Output),
         _ => Item::Boundary,
     }
+}
+
+/// the arguments of the call whose output is `items[position]`
+fn call_arguments(items: &[Value], protocol: Protocol, position: usize) -> Option<&str> {
+    let Item::Output(id) = protocol.classify(items.get(position)?) else {
+        return None;
+    };
+    items[..position]
+        .iter()
+        .rev()
+        .find_map(|item| match protocol {
+            Protocol::ChatCompletions => item["tool_calls"]
+                .as_array()?
+                .iter()
+                .find(|call| call["id"] == id)
+                .and_then(|call| call["function"]["arguments"].as_str()),
+            Protocol::Responses => {
+                if item["call_id"] != id {
+                    return None;
+                }
+                match item["type"].as_str()? {
+                    "function_call" => item["arguments"].as_str(),
+                    "custom_tool_call" => item["input"].as_str(),
+                    _ => None,
+                }
+            }
+        })
 }
 
 fn classify_responses(item: &Value) -> Item<'_> {
@@ -229,6 +257,22 @@ fn compact(items: &mut [Value], policy: Policy, protocol: Protocol) -> Compactio
         }
     }
     compaction
+}
+
+fn outline_receipt(
+    source: &str,
+    path: &str,
+    language: outline::SourceLanguage,
+    outline: &outline::Outline,
+    ref_id: &projection::RefId,
+) -> String {
+    format!(
+        "{RECEIPT_PREFIX}abbreviated {} source of {path}, {} lines and {} bytes. Function bodies are elided and marked with their original line numbers; ref_id {ref_id} holds the exact source. Repeat the tool call if you need a body.]\n{}",
+        language.name(),
+        source.lines().count(),
+        source.len(),
+        outline.text
+    )
 }
 
 fn receipt(omitted_bytes: usize, archived: Option<&projection::RefId>) -> String {
