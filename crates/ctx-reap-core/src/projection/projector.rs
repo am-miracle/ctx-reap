@@ -7,11 +7,15 @@ use serde_json::Value;
 
 use super::{
     Advance, AdvanceInput, AdvancePolicy, ArchiveEntry, Boundary, Branch, BranchId, Digest, Epoch,
-    Expired, NewBranch, Override, Owner, ProjectionStore, Recall, RefId, StoreError, Turn,
+    Expired, NewBranch, Override, Owner, ProjectionStore, Recall, RefId, StoreError, Trigger, Turn,
     digest_chain, exchange_digests,
 };
+use crate::outline::{OutlineLimits, outline, source_path};
 use crate::recall::{self, RecallLimits};
-use crate::{Policy, Protocol, closed_exchanges, compactable_output, receipt, with_receipt};
+use crate::{
+    Policy, Protocol, call_arguments, closed_exchanges, compactable_output, outline_receipt,
+    receipt, with_receipt,
+};
 
 #[derive(Clone, Copy, Debug)]
 pub struct EpochRequest<'a> {
@@ -58,6 +62,7 @@ pub struct Projector<S> {
     compaction: Policy,
     policy: AdvancePolicy,
     archive: bool,
+    outline: Option<OutlineLimits>,
     // resolving, evaluating and committing must not interleave between requests,
     // or two requests could advance the same branch from the same epoch
     lock: Mutex<()>,
@@ -76,6 +81,7 @@ impl<S: ProjectionStore> Projector<S> {
             compaction,
             policy,
             archive: false,
+            outline: None,
             lock: Mutex::new(()),
         }
     }
@@ -83,6 +89,13 @@ impl<S: ProjectionStore> Projector<S> {
     /// archives each output a new receipt replaces, in the same commit as the receipt
     pub fn archive_outputs(mut self, archive: bool) -> Self {
         self.archive = archive;
+        self
+    }
+
+    /// replaces archived outputs that are clearly Python, TypeScript or Rust source
+    /// with an outline instead of a bare receipt
+    pub fn outline_sources(mut self, limits: Option<OutlineLimits>) -> Self {
+        self.outline = limits;
         self
     }
 
@@ -187,9 +200,10 @@ impl<S: ProjectionStore> Projector<S> {
             .iter()
             .map(|c| calibrate(c.saved_tokens))
             .collect();
+        let estimated = calibrate(request.overhead_tokens + estimate_tokens(&items));
         let advance = self.policy.evaluate(&AdvanceInput {
             epoch: branch.epoch,
-            estimated_tokens: calibrate(request.overhead_tokens + estimate_tokens(&items)),
+            estimated_tokens: estimated,
             savings: &savings,
             idle: branch.idle(request.now),
             definitions_changed: branch.definitions != request.definitions,
@@ -197,11 +211,31 @@ impl<S: ProjectionStore> Projector<S> {
         });
         let mut advance_error = None;
         let advance = match advance {
-            Some(advance) => {
+            Some(mut advance) => {
                 let (mut overrides, mut archive) = (Vec::new(), Vec::new());
                 for candidate in candidates.into_iter().take(advance.exchanges) {
                     overrides.extend(candidate.overrides);
                     archive.extend(candidate.archive);
+                }
+                // parsing waits for a boundary, so requests within an epoch never pay for it
+                if let Some(limits) = &self.outline {
+                    // the policy chose this advance for what plain receipts save; outlines
+                    // must not leave it short of the reduction it was meant to make
+                    let required = match advance.trigger {
+                        Trigger::Pressure => advance
+                            .saved_tokens
+                            .min(estimated.saturating_sub(self.policy.low_watermark)),
+                        Trigger::Request | Trigger::ColdPrefix => 0,
+                    }
+                    .max(self.policy.min_reduction);
+                    let cost = self.outline_overrides(
+                        request,
+                        &mut overrides,
+                        limits,
+                        |bytes| calibrate(bytes.div_ceil(4)),
+                        advance.saved_tokens.saturating_sub(required),
+                    );
+                    advance.saved_tokens -= cost;
                 }
                 match self
                     .store
@@ -315,6 +349,57 @@ impl<S: ProjectionStore> Projector<S> {
         }
         self.store.discard_turns(id, &stale)?;
         self.store.branch(id)
+    }
+
+    /// outlines the overrides of clearly identified source, keeping their extra tokens
+    /// over plain receipts within `budget` by dropping the costliest outlines first, and
+    /// returns the extra tokens spent
+    fn outline_overrides(
+        &self,
+        request: &EpochRequest,
+        overrides: &mut [Override],
+        limits: &OutlineLimits,
+        tokens: impl Fn(u64) -> u64,
+        budget: u64,
+    ) -> u64 {
+        let mut outlined: Vec<(usize, u64, Vec<Value>)> = overrides
+            .iter_mut()
+            .enumerate()
+            .filter_map(|(index, o)| {
+                let outline = self.outline_override(request, o, limits)?;
+                let extra = serialized_len(&outline).saturating_sub(serialized_len(&o.messages));
+                let receipt = std::mem::replace(&mut o.messages, outline);
+                Some((index, extra as u64, receipt))
+            })
+            .collect();
+        outlined.sort_by_key(|(_, extra, _)| *extra);
+        let mut cost = tokens(outlined.iter().map(|(_, extra, _)| extra).sum());
+        while cost > budget
+            && let Some((index, _, receipt)) = outlined.pop()
+        {
+            overrides[index].messages = receipt;
+            cost = tokens(outlined.iter().map(|(_, extra, _)| extra).sum());
+        }
+        cost
+    }
+
+    /// the outline that would replace this override's receipt, unless the output is
+    /// not clearly source, parses inconclusively, or the outline saves too little
+    fn outline_override(
+        &self,
+        request: &EpochRequest,
+        o: &Override,
+        limits: &OutlineLimits,
+    ) -> Option<Vec<Value>> {
+        let ref_id = o.archived.as_ref()?;
+        let item = &request.items[o.position];
+        let output = compactable_output(item, request.protocol, self.compaction)?;
+        let (language, path) =
+            call_arguments(request.items, request.protocol, o.position).and_then(source_path)?;
+        let outline = outline(output, language, limits)?;
+        let text = outline_receipt(output, &path, language, &outline, ref_id);
+        let (compacted, _) = with_receipt(item, request.protocol, output.len(), text)?;
+        Some(vec![compacted])
     }
 
     fn candidates(
@@ -442,6 +527,8 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::outline::OutlineLimits;
+    use crate::outline::fixtures::{FIXTURES, assert_maps_back, crlf};
     use crate::projection::{MemoryProjectionStore, Trigger};
 
     const OWNER: Owner = Owner(Digest([1; 32]));
@@ -910,6 +997,271 @@ mod tests {
                 .turns
                 .is_empty()
         );
+    }
+
+    fn rust_source() -> String {
+        (0..6)
+            .map(|n| {
+                format!(
+                    "/// Adds {n}.\npub fn add_{n}(x: u64) -> u64 {{\n{}    x + {n}\n}}\n\n",
+                    "    let _unused = x * 2;\n".repeat(8)
+                )
+            })
+            .collect()
+    }
+
+    fn exchange(id: &str, name: &str, arguments: Value, output: &str) -> [Value; 4] {
+        [
+            json!({"role": "user", "content": format!("run {id}")}),
+            json!({"role": "assistant", "tool_calls": [{"id": id, "type": "function",
+                "function": {"name": name, "arguments": arguments.to_string()}}]}),
+            json!({"role": "tool", "tool_call_id": id, "content": output}),
+            json!({"role": "assistant", "content": format!("done {id}")}),
+        ]
+    }
+
+    #[test]
+    fn outlines_clearly_identified_source_and_archives_it_exactly() {
+        let projector = projector(1, u64::MAX)
+            .archive_outputs(true)
+            .outline_sources(Some(OutlineLimits::default()));
+        let source = rust_source();
+        let log = "2025-01-01 INFO request served in 12ms\n".repeat(20);
+        let items: Vec<Value> = [
+            exchange("read", "read_file", json!({"path": "src/add.rs"}), &source),
+            exchange(
+                "logs",
+                "shell",
+                json!({"command": "tail -n 20 app.log"}),
+                &log,
+            ),
+            exchange("again", "read_file", json!({"path": "src/add.rs"}), &source),
+        ]
+        .concat();
+
+        let projection = project(&projector, requested(&items, 0));
+
+        let outlined = projection.items[2]["content"].as_str().unwrap();
+        assert!(
+            outlined.starts_with("[ctx-reap: abbreviated Rust source of src/add.rs, 78 lines and ")
+        );
+        assert!(
+            outlined.contains("/// Adds 0.\npub fn add_0(x: u64) -> u64 { /* … lines 2-12 */ }")
+        );
+        assert!(!outlined.contains("_unused"));
+        assert!(outlined.len() < source.len() / 2);
+        let receipt = projection.items[6]["content"].as_str().unwrap();
+        assert!(receipt.contains("archived as ref_id"));
+        assert_eq!(projection.items[10]["content"], source);
+
+        let refs = ref_ids(&projection);
+        assert_eq!(refs.len(), 2);
+        assert_eq!(
+            projector
+                .recall(&OWNER, projection.branch, &refs[0])
+                .unwrap(),
+            Recall::Original(source.clone())
+        );
+        assert_eq!(project(&projector, request(&items)).items, projection.items);
+    }
+
+    #[test]
+    fn outline_line_ranges_map_back_onto_the_archived_bytes() {
+        for fixture in &FIXTURES {
+            let padded = fixture.padded();
+            for source in [crlf(&padded), padded] {
+                let projector = projector(1, u64::MAX)
+                    .archive_outputs(true)
+                    .outline_sources(Some(OutlineLimits {
+                        max_ratio: 1.0,
+                        ..OutlineLimits::default()
+                    }));
+                let log = "build step finished\n".repeat(1_000);
+                let items = source_reads(&[(fixture.path, &source), ("build.log", &log)]);
+
+                let projection = project(&projector, requested(&items, 0));
+
+                let outlined = projection.items[2]["content"].as_str().unwrap();
+                assert!(is_outline(&projection.items[2]), "{outlined}");
+                let refs = ref_ids(&projection);
+                assert_eq!(refs.len(), 2);
+                let Recall::Original(archived) = projector
+                    .recall(&OWNER, projection.branch, &refs[0])
+                    .unwrap()
+                else {
+                    panic!("{} was not archived", fixture.path);
+                };
+                assert_eq!(archived, source);
+                let (_, body) = outlined.split_once("]\n").unwrap();
+                let elided = assert_maps_back(&archived, body, fixture.language);
+                assert_eq!(elided[..fixture.elided.len()], *fixture.elided);
+                assert_eq!(elided.len(), fixture.elided.len() + 1);
+            }
+        }
+    }
+
+    fn outlining(
+        min_reduction: u64,
+        high_watermark: u64,
+        low_watermark: u64,
+    ) -> Projector<MemoryProjectionStore> {
+        Projector::new(
+            MemoryProjectionStore::new(),
+            Policy {
+                min_output_bytes: 100,
+                retain_recent_exchanges: 1,
+            },
+            AdvancePolicy {
+                high_watermark,
+                low_watermark,
+                min_reduction,
+                cache_retention: Duration::from_secs(300),
+            },
+        )
+        .archive_outputs(true)
+        .outline_sources(Some(OutlineLimits::default()))
+    }
+
+    fn source_reads(outputs: &[(&str, &str)]) -> Vec<Value> {
+        let mut items: Vec<Value> = outputs
+            .iter()
+            .enumerate()
+            .flat_map(|(n, (path, output))| {
+                exchange(
+                    &format!("read{n}"),
+                    "read_file",
+                    json!({"path": path}),
+                    output,
+                )
+            })
+            .collect();
+        items.extend(exchange(
+            "last",
+            "shell",
+            json!({"command": "ls"}),
+            "Cargo.toml",
+        ));
+        items
+    }
+
+    fn is_outline(item: &Value) -> bool {
+        item["content"]
+            .as_str()
+            .is_some_and(|text| text.starts_with("[ctx-reap: abbreviated "))
+    }
+
+    #[test]
+    fn outlines_are_built_only_at_an_epoch_boundary() {
+        let projector = outlining(10, u64::MAX, 0);
+        let source = rust_source();
+        let items = source_reads(&[("src/add.rs", &source)]);
+
+        let within = project(&projector, request(&items));
+        assert_eq!(
+            (within.advance, within.items.clone()),
+            (None, items.clone())
+        );
+
+        let mut longer = items.clone();
+        longer.extend(exchange("more", "shell", json!({"command": "ls"}), "src"));
+        let advanced = project(&projector, requested(&longer, 0));
+        assert!(is_outline(&advanced.items[2]));
+
+        let mut later = longer.clone();
+        later.push(json!({"role": "user", "content": "thanks"}));
+        let next = project(&projector, request(&later));
+        assert_eq!((next.advance, next.epoch), (None, Epoch(1)));
+        assert_eq!(next.items[..longer.len()], advanced.items[..]);
+    }
+
+    #[test]
+    fn falls_back_to_a_receipt_when_parsing_is_unclear_or_the_outline_saves_too_little() {
+        let projector = outlining(10, u64::MAX, 0);
+        let source = rust_source();
+        let broken = source.replacen(
+            "pub fn add_3(x: u64) -> u64 {",
+            "pub fn add_3(x: u64) -> u64",
+            1,
+        );
+        let documented = "/// Docs that outweigh the body.\n".repeat(30)
+            + "fn f() -> u64 {\n    let total = 40 + 2;\n    total\n}\n";
+        let items = source_reads(&[
+            ("src/broken.rs", &broken),
+            ("src/documented.rs", &documented),
+            ("notes/add.txt", &source),
+            ("src/add.rs", &source),
+        ]);
+
+        let projection = project(&projector, requested(&items, 0));
+
+        for position in [2, 6, 10] {
+            let text = projection.items[position]["content"].as_str().unwrap();
+            assert!(
+                text.contains("bytes of completed tool output archived as ref_id"),
+                "{text}"
+            );
+        }
+        assert!(is_outline(&projection.items[14]));
+        assert_eq!(ref_ids(&projection).len(), 4);
+    }
+
+    #[test]
+    fn drops_outlines_that_would_leave_an_advance_short_of_its_reduction() {
+        let source = rust_source();
+        let items = source_reads(&[("src/add.rs", &source)]);
+        let saved = |projector: Projector<MemoryProjectionStore>| {
+            let projection = project(&projector, requested(&items, 0));
+            (
+                projection.advance.unwrap().saved_tokens,
+                is_outline(&projection.items[2]),
+            )
+        };
+        let (outlined, kept) = saved(outlining(10, u64::MAX, 0));
+        let (plain, _) = saved(projector(1, u64::MAX).archive_outputs(true));
+        assert!(kept && outlined < plain, "{outlined} vs {plain}");
+        let between = (outlined + plain) / 2;
+
+        assert_eq!(saved(outlining(between, u64::MAX, 0)), (plain, false));
+
+        let estimated = estimate_tokens(&items);
+        let pressured = outlining(10, 1, estimated - between);
+        let projection = project(&pressured, request(&items));
+        assert_eq!(projection.advance.unwrap().trigger, Trigger::Pressure);
+        assert!(!is_outline(&projection.items[2]));
+        assert!(projection.estimated_tokens <= estimated - between);
+    }
+
+    #[test]
+    fn outlines_responses_function_call_outputs() {
+        let projector = projector(0, u64::MAX)
+            .archive_outputs(true)
+            .outline_sources(Some(OutlineLimits::default()));
+        let source: String = (0..5)
+            .map(|n| {
+                format!(
+                    "def step_{n}(x):\n{}    return x\n\n\n",
+                    "    x = x + 1\n".repeat(10)
+                )
+            })
+            .collect();
+        let items = vec![
+            json!({"role": "user", "content": "read it"}),
+            json!({"type": "function_call", "call_id": "c", "name": "read", "arguments": "{\"path\":\"app/steps.py\"}"}),
+            json!({"type": "function_call_output", "call_id": "c", "output": source}),
+            json!({"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "read"}]}),
+        ];
+
+        let projection = project(
+            &projector,
+            EpochRequest {
+                protocol: Protocol::Responses,
+                ..requested(&items, 0)
+            },
+        );
+
+        let outlined = projection.items[2]["output"].as_str().unwrap();
+        assert!(outlined.starts_with("[ctx-reap: abbreviated Python source of app/steps.py"));
+        assert!(outlined.contains("def step_4(x):\n    ...  # lines 58-68\n"));
     }
 
     #[test]
