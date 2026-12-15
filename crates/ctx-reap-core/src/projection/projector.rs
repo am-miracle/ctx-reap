@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::sync::{Mutex, PoisonError};
 use std::time::SystemTime;
@@ -8,9 +8,9 @@ use serde_json::Value;
 use super::{
     Advance, AdvanceInput, AdvancePolicy, ArchiveEntry, Boundary, Branch, BranchId, Digest, Epoch,
     Expired, NewBranch, Override, Owner, ProjectionStore, Recall, RefId, StoreError, Trigger, Turn,
-    digest_chain, exchange_digests,
+    digest_chain, exchange_digests, restore,
 };
-use crate::outline::{OutlineLimits, outline, source_path};
+use crate::outline::{OutlineLimits, SourceLanguage, outline, source_path};
 use crate::recall::{self, RecallLimits};
 use crate::{
     Policy, Protocol, call_arguments, closed_exchanges, compactable_output, outline_receipt,
@@ -50,6 +50,12 @@ pub struct Projection {
     pub estimated_tokens: u64,
     /// `estimated_tokens` scaled by the branch calibration
     pub calibrated_tokens: u64,
+    /// the committed projection of this request when a pressure advance was deferred:
+    /// `items` keep the cached prefix, and sending these once the response is done
+    /// caches the new prefix before the next request needs it
+    pub warm: Option<Vec<Value>>,
+    /// archived sources restored into this request's new user message
+    pub restored_sources: usize,
 }
 
 /// observed ratios outside this range indicate a mismatched response, not a tokenizer
@@ -63,6 +69,9 @@ pub struct Projector<S> {
     policy: AdvancePolicy,
     archive: bool,
     outline: Option<OutlineLimits>,
+    recall: bool,
+    warm: bool,
+    restore_tokens: Option<usize>,
     // resolving, evaluating and committing must not interleave between requests,
     // or two requests could advance the same branch from the same epoch
     lock: Mutex<()>,
@@ -82,6 +91,9 @@ impl<S: ProjectionStore> Projector<S> {
             policy,
             archive: false,
             outline: None,
+            recall: false,
+            warm: false,
+            restore_tokens: None,
             lock: Mutex::new(()),
         }
     }
@@ -97,6 +109,32 @@ impl<S: ProjectionStore> Projector<S> {
     pub fn outline_sources(mut self, limits: Option<OutlineLimits>) -> Self {
         self.outline = limits;
         self
+    }
+
+    /// names the recall tool in archived receipts on Chat Completions branches, the
+    /// only protocol whose recall calls the proxy answers
+    pub fn recall_hint(mut self, recall: bool) -> Self {
+        self.recall = recall;
+        self
+    }
+
+    /// forwards a pressure advance's request on the previous projection and returns
+    /// the committed one in [`Projection::warm`], unless the estimate is past the
+    /// policy's ceiling
+    pub fn warm_advances(mut self, warm: bool) -> Self {
+        self.warm = warm;
+        self
+    }
+
+    /// appends archived source that a new user message names by path to that message,
+    /// within `budget_tokens`, and keeps it there for the rest of the branch
+    pub fn restore_named_sources(mut self, budget_tokens: Option<usize>) -> Self {
+        self.restore_tokens = budget_tokens;
+        self
+    }
+
+    fn hints_recall(&self, protocol: Protocol) -> bool {
+        self.recall && protocol == Protocol::ChatCompletions
     }
 
     pub fn store(&self) -> &S {
@@ -156,7 +194,7 @@ impl<S: ProjectionStore> Projector<S> {
         arguments: &str,
         round: usize,
         limits: &RecallLimits,
-    ) -> String {
+    ) -> recall::Answer {
         recall::answer(arguments, round, limits, |ref_id| {
             self.recall(owner, branch, ref_id)
         })
@@ -201,15 +239,27 @@ impl<S: ProjectionStore> Projector<S> {
             .map(|c| calibrate(c.saved_tokens))
             .collect();
         let estimated = calibrate(request.overhead_tokens + estimate_tokens(&items));
+        // nothing from the oldest candidate on is overridden yet, so the projection
+        // carries those original items unchanged
+        let unchanged_tokens = candidates
+            .first()
+            .and_then(|c| c.overrides.first())
+            .map_or(0, |o| {
+                estimated.saturating_sub(calibrate(estimate_tokens(&request.items[o.position..])))
+            });
         let advance = self.policy.evaluate(&AdvanceInput {
             epoch: branch.epoch,
             estimated_tokens: estimated,
             savings: &savings,
+            unchanged_tokens,
             idle: branch.idle(request.now),
             definitions_changed: branch.definitions != request.definitions,
             requested: request.requested,
         });
         let mut advance_error = None;
+        let mut warm = None;
+        let mut committed = None;
+        let mut epoch = branch.epoch;
         let advance = match advance {
             Some(mut advance) => {
                 let (mut overrides, mut archive) = (Vec::new(), Vec::new());
@@ -242,14 +292,26 @@ impl<S: ProjectionStore> Projector<S> {
                     .advance(branch.id, branch.epoch, overrides, archive)
                 {
                     Ok(_) => {
-                        branch = self.store.branch(branch.id)?;
-                        items = apply(request.items, &branch);
+                        let advanced = self.store.branch(branch.id)?;
+                        let advanced_items = apply(request.items, &advanced);
+                        epoch = advanced.epoch;
+                        if self.warm
+                            && advance.trigger == Trigger::Pressure
+                            && estimated <= self.policy.ceiling()
+                        {
+                            warm = Some(advanced_items);
+                            committed = Some(advanced);
+                        } else {
+                            branch = advanced;
+                            items = advanced_items;
+                        }
                         Some(advance)
                     }
                     // another process sharing the store committed first; use its projection
                     Err(StoreError::StaleEpoch { .. }) => {
                         branch = self.store.branch(branch.id)?;
                         items = apply(request.items, &branch);
+                        epoch = branch.epoch;
                         None
                     }
                     Err(error) => {
@@ -260,6 +322,18 @@ impl<S: ProjectionStore> Projector<S> {
             }
             None => None,
         };
+        let mut restored_sources = 0;
+        if let Some(budget) = self.restore_tokens
+            && let Some((turn, count)) =
+                self.restoration(request, committed.as_ref().unwrap_or(&branch), budget)?
+        {
+            let message = &turn.messages[0];
+            for projected in [Some(&mut items), warm.as_mut()].into_iter().flatten() {
+                *projected.last_mut().expect("the request has items") = message.clone();
+            }
+            self.store.record_turn(branch.id, turn)?;
+            restored_sources = count;
+        }
         self.store
             .touch(branch.id, request.definitions, request.now)?;
 
@@ -279,14 +353,115 @@ impl<S: ProjectionStore> Projector<S> {
             estimated_tokens,
             calibrated_tokens: calibrate(estimated_tokens),
             branch: branch.id,
-            epoch: branch.epoch,
+            epoch,
             advance,
             advance_error,
             omitted_bytes: serialized_len(request.items).saturating_sub(serialized_len(&items)),
             items,
             receipts,
             restored,
+            warm,
+            restored_sources,
         }))
+    }
+
+    /// the turn that restores into the request's new user message the archived sources
+    /// it names by path, unless the projection still holds a full copy of them
+    fn restoration(
+        &self,
+        request: &EpochRequest,
+        branch: &Branch,
+        budget_tokens: usize,
+    ) -> Result<Option<(Turn, usize)>, StoreError> {
+        let position = request.items.len() - 1;
+        let last = &request.items[position];
+        let Some(text) = restore::user_text(last, request.protocol) else {
+            return Ok(None);
+        };
+        let key = Digest::of_turn(last);
+        if branch
+            .turns
+            .iter()
+            .any(|turn| (turn.position, turn.key) == (position, key))
+        {
+            return Ok(None);
+        }
+        let path_at = |position| {
+            call_arguments(request.items, request.protocol, position).and_then(source_path)
+        };
+        let archived: Vec<_> = branch
+            .boundaries
+            .iter()
+            .flat_map(|boundary| &boundary.overrides)
+            .filter_map(|o| Some((o.position, o.archived.as_ref()?)))
+            .collect();
+        let mut named: Vec<(usize, usize, SourceLanguage, String, &RefId)> = Vec::new();
+        for &(at, ref_id) in &archived {
+            let Some((language, path)) = path_at(at) else {
+                continue;
+            };
+            let Some(mention) = text.find(path.trim_start_matches("./")) else {
+                continue;
+            };
+            match named.iter_mut().find(|n| n.3 == path) {
+                Some(older) if older.1 < at => *older = (mention, at, language, path, ref_id),
+                Some(_) => {}
+                None => named.push((mention, at, language, path, ref_id)),
+            }
+        }
+        if named.is_empty() {
+            return Ok(None);
+        }
+        let overridden: HashSet<usize> = archived.iter().map(|&(at, _)| at).collect();
+        let present: HashSet<String> = (0..request.items.len())
+            .filter(|at| !overridden.contains(at))
+            .filter_map(|at| path_at(at).map(|(_, path)| path))
+            .collect();
+        let earlier: Vec<String> = branch
+            .turns
+            .iter()
+            .flat_map(|turn| &turn.messages)
+            .filter_map(|message| restore::user_text(message, request.protocol))
+            .collect();
+        named.retain(|n| {
+            let header = restore::whole_header(&n.3, n.4);
+            !present.contains(&n.3) && !earlier.iter().any(|text| text.contains(&header))
+        });
+        named.sort_by_key(|n| n.0);
+
+        let mut sources = Vec::new();
+        for (_, _, language, path, ref_id) in &named {
+            if let Some(source) = self.store.archived(&request.owner, branch.id, ref_id)? {
+                sources.push((path.as_str(), *language, *ref_id, source));
+            }
+        }
+        let files: Vec<_> = sources
+            .iter()
+            .map(|(path, language, ref_id, source)| restore::Named {
+                path,
+                language: *language,
+                ref_id,
+                source,
+            })
+            .collect();
+        let limits = self.outline.unwrap_or_default();
+        let Some((restored, count)) =
+            restore::restoration(&text, &files, &limits, budget_tokens.saturating_mul(4))
+        else {
+            return Ok(None);
+        };
+        Ok(
+            restore::append_text(last, request.protocol, &restored).map(|message| {
+                (
+                    Turn {
+                        position,
+                        key,
+                        messages: vec![message],
+                    },
+                    count,
+                )
+            }),
+        )
     }
 
     fn resolve(&self, request: &EpochRequest, chain: &[Digest]) -> Result<Branch, StoreError> {
@@ -397,7 +572,14 @@ impl<S: ProjectionStore> Projector<S> {
         let (language, path) =
             call_arguments(request.items, request.protocol, o.position).and_then(source_path)?;
         let outline = outline(output, language, limits)?;
-        let text = outline_receipt(output, &path, language, &outline, ref_id);
+        let text = outline_receipt(
+            output,
+            &path,
+            language,
+            &outline,
+            ref_id,
+            self.hints_recall(request.protocol),
+        );
         let (compacted, _) = with_receipt(item, request.protocol, output.len(), text)?;
         Some(vec![compacted])
     }
@@ -437,7 +619,11 @@ impl<S: ProjectionStore> Projector<S> {
                             item,
                             request.protocol,
                             output.len(),
-                            receipt(output.len(), archived.as_ref()),
+                            receipt(
+                                output.len(),
+                                archived.as_ref(),
+                                self.hints_recall(request.protocol),
+                            ),
                         )?;
                         if let Some(ref_id) = archived {
                             archive.push(ArchiveEntry {
@@ -549,6 +735,8 @@ mod tests {
                 low_watermark: 0,
                 min_reduction: 10,
                 cache_retention: Duration::from_secs(300),
+                cached_token_cost_percent: 100,
+                payback_requests: 20,
             },
         )
     }
@@ -687,6 +875,33 @@ mod tests {
 
         assert_eq!(projection.advance.unwrap().trigger, Trigger::Pressure);
         assert_eq!(projection.receipts, 2);
+    }
+
+    #[test]
+    fn a_warmed_pressure_advance_keeps_the_cached_projection_for_its_own_request() {
+        let items = history(3);
+        let projector = projector(1, estimate_tokens(&items) - 1).warm_advances(true);
+
+        let deferred = project(&projector, request(&items));
+        let warm = deferred.warm.clone().unwrap();
+        let next = project(&projector, request(&history(4)));
+
+        assert_eq!(deferred.advance.unwrap().trigger, Trigger::Pressure);
+        assert_eq!((deferred.epoch, deferred.receipts), (Epoch(1), 0));
+        assert_eq!(deferred.items, items);
+        assert!(is_receipt(&warm[2]) && is_receipt(&warm[6]));
+        assert_eq!((next.epoch, next.warm), (Epoch(1), None));
+        assert_eq!(next.items[..warm.len()], warm[..]);
+    }
+
+    #[test]
+    fn past_the_ceiling_a_pressure_advance_applies_to_its_own_request() {
+        let projector = projector(1, 100).warm_advances(true);
+
+        let projection = project(&projector, request(&history(3)));
+
+        assert_eq!(projection.advance.unwrap().trigger, Trigger::Pressure);
+        assert_eq!((projection.receipts, projection.warm), (2, None));
     }
 
     #[test]
@@ -871,6 +1086,32 @@ mod tests {
     }
 
     #[test]
+    fn receipts_name_the_recall_tool_only_where_the_proxy_answers_it() {
+        let receipt = |projector: Projector<MemoryProjectionStore>| {
+            let items = history(2);
+            project(&projector, requested(&items, 0)).items[2]["content"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+
+        let hinted = receipt(
+            projector(1, u64::MAX)
+                .archive_outputs(true)
+                .recall_hint(true),
+        );
+        let plain = receipt(projector(1, u64::MAX).archive_outputs(true));
+        let unarchived = receipt(projector(1, u64::MAX).recall_hint(true));
+
+        assert!(
+            hinted.contains("call ctx_reap_recall with this ref_id"),
+            "{hinted}"
+        );
+        assert!(!plain.contains("ctx_reap_recall") && plain.contains("ref_id"));
+        assert!(!unarchived.contains("ctx_reap_recall") && !unarchived.contains("ref_id"));
+    }
+
+    #[test]
     fn archived_receipts_name_refs_that_recall_the_exact_output() {
         let projector = projector(1, u64::MAX).archive_outputs(true);
         let mut items = history(3);
@@ -917,11 +1158,15 @@ mod tests {
         let limits = RecallLimits::default();
 
         assert_eq!(
-            projector.answer_recall(&OWNER, projection.branch, &call, 1, &limits),
+            projector
+                .answer_recall(&OWNER, projection.branch, &call, 1, &limits)
+                .content,
             "[ctx-reap recall: 1 matching line]\n2: needle one\n"
         );
         assert_eq!(
-            projector.answer_recall(&OWNER, BranchId(99), &call, 1, &limits),
+            projector
+                .answer_recall(&OWNER, BranchId(99), &call, 1, &limits)
+                .content,
             Recall::UNAVAILABLE
         );
     }
@@ -1024,7 +1269,8 @@ mod tests {
     fn outlines_clearly_identified_source_and_archives_it_exactly() {
         let projector = projector(1, u64::MAX)
             .archive_outputs(true)
-            .outline_sources(Some(OutlineLimits::default()));
+            .outline_sources(Some(OutlineLimits::default()))
+            .recall_hint(true);
         let source = rust_source();
         let log = "2025-01-01 INFO request served in 12ms\n".repeat(20);
         let items: Vec<Value> = [
@@ -1049,6 +1295,7 @@ mod tests {
             outlined.contains("/// Adds 0.\npub fn add_0(x: u64) -> u64 { /* … lines 2-12 */ }")
         );
         assert!(!outlined.contains("_unused"));
+        assert!(outlined.contains("To read a body, call ctx_reap_recall with this ref_id"));
         assert!(outlined.len() < source.len() / 2);
         let receipt = projection.items[6]["content"].as_str().unwrap();
         assert!(receipt.contains("archived as ref_id"));
@@ -1116,6 +1363,8 @@ mod tests {
                 low_watermark,
                 min_reduction,
                 cache_retention: Duration::from_secs(300),
+                cached_token_cost_percent: 100,
+                payback_requests: 20,
             },
         )
         .archive_outputs(true)
@@ -1172,6 +1421,63 @@ mod tests {
         let next = project(&projector, request(&later));
         assert_eq!((next.advance, next.epoch), (None, Epoch(1)));
         assert_eq!(next.items[..longer.len()], advanced.items[..]);
+    }
+
+    #[test]
+    fn restores_a_named_archived_source_into_the_new_user_message_and_keeps_it() {
+        let projector = outlining(10, u64::MAX, 0).restore_named_sources(Some(2_000));
+        let source = rust_source();
+        let items = source_reads(&[("src/add.rs", &source)]);
+        let advanced = project(&projector, requested(&items, 0));
+        assert!(is_outline(&advanced.items[2]));
+
+        let ask = "What does add_3 in src/add.rs return?";
+        let mut question = items.clone();
+        question.push(json!({"role": "user", "content": ask}));
+        let answered = project(&projector, request(&question));
+
+        assert_eq!(answered.restored_sources, 1);
+        assert_eq!(answered.items[..items.len()], advanced.items[..]);
+        let restored = answered.items.last().unwrap()["content"].as_str().unwrap();
+        assert!(restored.starts_with(&format!(
+            "{ask}\n\n[ctx-reap: exact source of src/add.rs, restored from ref_id "
+        )));
+        assert!(restored.ends_with(&source));
+
+        let mut later = question.clone();
+        later.extend([
+            json!({"role": "assistant", "content": "It returns x + 3."}),
+            json!({"role": "user", "content": "And add_4 in src/add.rs?"}),
+        ]);
+        let next = project(&projector, request(&later));
+        assert_eq!(next.items[..question.len()], answered.items[..]);
+        assert_eq!(next.restored_sources, 0);
+        assert_eq!(next.items.last(), later.last());
+    }
+
+    #[test]
+    fn restores_nothing_unnamed_or_still_in_full_in_the_projection() {
+        let projector = outlining(10, u64::MAX, 0).restore_named_sources(Some(2_000));
+        let source = rust_source();
+        let items = source_reads(&[("src/add.rs", &source)]);
+        project(&projector, requested(&items, 0));
+
+        let mut unnamed = items.clone();
+        unnamed.push(json!({"role": "user", "content": "What does add_3 return?"}));
+        let mut reread = items.clone();
+        reread.extend(exchange(
+            "again",
+            "read_file",
+            json!({"path": "src/add.rs"}),
+            &source,
+        ));
+        reread.push(json!({"role": "user", "content": "What does add_3 in src/add.rs return?"}));
+
+        for history in [unnamed, reread] {
+            let projection = project(&projector, request(&history));
+            assert_eq!(projection.restored_sources, 0);
+            assert_eq!(projection.items.last(), history.last());
+        }
     }
 
     #[test]
@@ -1235,7 +1541,8 @@ mod tests {
     fn outlines_responses_function_call_outputs() {
         let projector = projector(0, u64::MAX)
             .archive_outputs(true)
-            .outline_sources(Some(OutlineLimits::default()));
+            .outline_sources(Some(OutlineLimits::default()))
+            .recall_hint(true);
         let source: String = (0..5)
             .map(|n| {
                 format!(
@@ -1262,6 +1569,7 @@ mod tests {
         let outlined = projection.items[2]["output"].as_str().unwrap();
         assert!(outlined.starts_with("[ctx-reap: abbreviated Python source of app/steps.py"));
         assert!(outlined.contains("def step_4(x):\n    ...  # lines 58-68\n"));
+        assert!(!outlined.contains("ctx_reap_recall"));
     }
 
     #[test]

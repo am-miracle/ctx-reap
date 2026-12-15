@@ -59,6 +59,15 @@ pub struct Epochs {
     pub low_watermark_tokens: u64,
     pub min_reduction_tokens: u64,
     pub cache_retention_secs: u64,
+    pub cached_token_cost_percent: u64,
+    pub payback_requests: u64,
+    /// sends a pressure advance's request on the cached projection, then caches the
+    /// new one with a one-token request after the response
+    pub warm_advances: bool,
+    /// appends archived source that a new user message names by path to that message;
+    /// requires archive_outputs
+    pub restore_named_sources: bool,
+    pub restore_max_tokens: usize,
 }
 
 impl Default for Config {
@@ -104,6 +113,11 @@ impl Default for Epochs {
             low_watermark_tokens: 60_000,
             min_reduction_tokens: 2_000,
             cache_retention_secs: 300,
+            cached_token_cost_percent: 10,
+            payback_requests: 20,
+            warm_advances: false,
+            restore_named_sources: false,
+            restore_max_tokens: 2_000,
         }
     }
 }
@@ -116,14 +130,22 @@ impl Epochs {
         if self.outline_sources && !self.archive_outputs {
             return Err("outline_sources requires archive_outputs");
         }
+        if self.restore_named_sources && !self.archive_outputs {
+            return Err("restore_named_sources requires archive_outputs");
+        }
         if self.low_watermark_tokens > self.high_watermark_tokens {
             return Err("low_watermark_tokens must not exceed high_watermark_tokens");
+        }
+        if self.cached_token_cost_percent > 100 {
+            return Err("cached_token_cost_percent must be at most 100");
         }
         Ok(AdvancePolicy {
             high_watermark: self.high_watermark_tokens,
             low_watermark: self.low_watermark_tokens,
             min_reduction: self.min_reduction_tokens,
             cache_retention: Duration::from_secs(self.cache_retention_secs),
+            cached_token_cost_percent: self.cached_token_cost_percent,
+            payback_requests: self.payback_requests,
         })
     }
 
@@ -154,6 +176,11 @@ impl Epochs {
             max_result_tokens: self.recall_max_result_tokens,
             max_rounds: self.recall_max_rounds,
         }
+    }
+
+    pub fn restore_tokens(&self) -> Option<usize> {
+        self.restore_named_sources
+            .then_some(self.restore_max_tokens)
     }
 
     pub fn branch_retention(&self) -> Option<Duration> {

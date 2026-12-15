@@ -9,6 +9,8 @@ pub struct AdvancePolicy {
     pub low_watermark: u64,
     pub min_reduction: u64,
     pub cache_retention: Duration,
+    pub cached_token_cost_percent: u64,
+    pub payback_requests: u64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -17,6 +19,8 @@ pub struct AdvanceInput<'a> {
     pub estimated_tokens: u64,
     /// estimated savings per compactable exchange outside the retained window, oldest first
     pub savings: &'a [u64],
+    /// estimate of the projection ahead of the oldest candidate, which an advance keeps cached
+    pub unchanged_tokens: u64,
     pub idle: Duration,
     pub definitions_changed: bool,
     /// epoch named by `x-ctx-reap-advance`
@@ -64,11 +68,42 @@ impl AdvancePolicy {
             saved_tokens += saving;
         }
 
-        (exchanges > 0 && saved_tokens >= self.min_reduction).then_some(Advance {
+        if exchanges == 0 || saved_tokens < self.min_reduction {
+            return None;
+        }
+        if trigger == Trigger::Pressure
+            && input.estimated_tokens <= self.ceiling()
+            && !self.pays_back(input, saved_tokens)
+        {
+            return None;
+        }
+        Some(Advance {
             trigger,
             exchanges,
             saved_tokens,
         })
+    }
+
+    /// past this estimate pressure advances even when it does not pay back, so a
+    /// growing history still reaches the provider in a size it accepts
+    pub fn ceiling(&self) -> u64 {
+        self.high_watermark
+            .saturating_add(self.high_watermark.saturating_sub(self.low_watermark) / 2)
+    }
+
+    /// whether the savings, at the cached price, repay the rebuilt prefix at the
+    /// uncached price over `payback_requests`; the tokens removed would mostly have
+    /// been cached, while the rebuilt prefix is reprocessed in full once
+    fn pays_back(&self, input: &AdvanceInput, saved_tokens: u64) -> bool {
+        let cached = self.cached_token_cost_percent.min(100);
+        let rebuilt = input
+            .estimated_tokens
+            .saturating_sub(saved_tokens)
+            .saturating_sub(input.unchanged_tokens);
+        saved_tokens
+            .saturating_mul(cached)
+            .saturating_mul(self.payback_requests)
+            >= rebuilt.saturating_mul(100 - cached)
     }
 }
 
@@ -81,6 +116,13 @@ mod tests {
         low_watermark: 6_000,
         min_reduction: 500,
         cache_retention: Duration::from_secs(300),
+        cached_token_cost_percent: 100,
+        payback_requests: 20,
+    };
+
+    const PRICED: AdvancePolicy = AdvancePolicy {
+        cached_token_cost_percent: 10,
+        ..POLICY
     };
 
     fn input(estimated_tokens: u64, savings: &[u64]) -> AdvanceInput<'_> {
@@ -88,6 +130,7 @@ mod tests {
             epoch: Epoch(2),
             estimated_tokens,
             savings,
+            unchanged_tokens: 0,
             idle: Duration::from_secs(10),
             definitions_changed: false,
             requested: None,
@@ -185,5 +228,64 @@ mod tests {
         assert_eq!(POLICY.evaluate(&requested), None);
         assert_eq!(POLICY.evaluate(&input(12_000, &[])), None);
         assert_eq!(POLICY.evaluate(&input(12_000, &[499])), None);
+    }
+
+    #[test]
+    fn pressure_waits_while_the_savings_would_not_repay_the_rebuilt_prefix() {
+        // 2,500 saved at 10% over 20 requests is 5,000; rebuilding 8,000 at 90% is 7,200
+        let small = input(10_500, &[2_500]);
+        // 4,500 saved is worth 9,000 and rebuilds 6,500, which costs 5,850
+        let large = input(11_000, &[4_500]);
+
+        assert_eq!(PRICED.evaluate(&small), None);
+        assert_eq!(
+            POLICY.evaluate(&small),
+            advance(Trigger::Pressure, 1, 2_500)
+        );
+        assert_eq!(
+            PRICED.evaluate(&large),
+            advance(Trigger::Pressure, 1, 4_500)
+        );
+    }
+
+    #[test]
+    fn the_unchanged_prefix_is_not_counted_as_rebuilt() {
+        let behind = AdvanceInput {
+            unchanged_tokens: 3_000,
+            ..input(10_500, &[2_500])
+        };
+
+        assert_eq!(
+            PRICED.evaluate(&behind),
+            advance(Trigger::Pressure, 1, 2_500)
+        );
+    }
+
+    #[test]
+    fn pressure_advances_past_the_ceiling_even_when_it_does_not_pay_back() {
+        assert_eq!(PRICED.ceiling(), 12_000);
+        assert_eq!(PRICED.evaluate(&input(12_000, &[1_000])), None);
+        assert_eq!(
+            PRICED.evaluate(&input(12_001, &[1_000])),
+            advance(Trigger::Pressure, 1, 1_000)
+        );
+    }
+
+    #[test]
+    fn requests_and_cold_prefixes_skip_the_payback_check() {
+        let requested = AdvanceInput {
+            requested: Some(Epoch(2)),
+            ..input(4_000, &[600])
+        };
+        let idle = AdvanceInput {
+            idle: Duration::from_secs(301),
+            ..input(4_000, &[600])
+        };
+
+        assert_eq!(
+            PRICED.evaluate(&requested),
+            advance(Trigger::Request, 1, 600)
+        );
+        assert_eq!(PRICED.evaluate(&idle), advance(Trigger::ColdPrefix, 1, 600));
     }
 }
