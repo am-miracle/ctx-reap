@@ -1,0 +1,11 @@
+2026-12-15T16:04:59.987043Z  INFO ctx_reap: ctx-reap listening on http://127.0.0.1:50551
+2026-12-15T16:11:35.600487Z  INFO ctx_reap: advanced epoch route="chat/completions" branch=2 epoch=1 trigger=Pressure exchanges=29 saved_tokens=11233
+2026-12-15T16:14:48.760767Z  INFO ctx_reap: restored named sources route="chat/completions" branch=2 sources=1
+2026-12-15T16:24:13.191763Z  INFO ctx_reap: advanced epoch route="chat/completions" branch=3 epoch=1 trigger=Pressure exchanges=29 saved_tokens=11252
+2026-12-15T16:29:34.466062Z  INFO ctx_reap: restored named sources route="chat/completions" branch=3 sources=1
+2026-12-15T16:39:15.453147Z  INFO ctx_reap: advanced epoch route="chat/completions" branch=4 epoch=1 trigger=Pressure exchanges=29 saved_tokens=11301
+2026-12-15T16:52:31.239386Z  INFO ctx_reap: advanced epoch route="chat/completions" branch=5 epoch=1 trigger=Pressure exchanges=29 saved_tokens=11244
+2026-12-15T16:56:57.110373Z  INFO ctx_reap: restored named sources route="chat/completions" branch=5 sources=1
+2026-12-15T17:04:55.054960Z  INFO ctx_reap: advanced epoch route="chat/completions" branch=6 epoch=1 trigger=Pressure exchanges=29 saved_tokens=11241
+2026-12-15T17:08:43.895166Z  INFO ctx_reap: restored named sources route="chat/completions" branch=6 sources=1
+2026-12-15T17:18:28.141332Z  INFO ctx_reap: advanced epoch route="chat/completions" branch=7 epoch=1 trigger=Pressure exchanges=29 saved_tokens=11392

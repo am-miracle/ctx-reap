@@ -1,0 +1,101 @@
+{
+  "settings": {
+    "upstream": "http://127.0.0.1:8081/v1",
+    "model": "qwen2.5-3b-llamacpp",
+    "api_key_env": "OPENAI_API_KEY",
+    "sessions": 6,
+    "repeats": 1,
+    "seed": 0,
+    "reads": 40,
+    "high_watermark": 14000,
+    "low_watermark": 5600,
+    "min_reduction": 2000,
+    "cached_cost": 2,
+    "payback": 20,
+    "warm_advances": false,
+    "tool_seconds": 0,
+    "min_output_bytes": 1024,
+    "arms": [
+      "off",
+      "on"
+    ],
+    "recall": true,
+    "restore_sources": true,
+    "restore_tokens": 2000,
+    "price_input": 0.4,
+    "price_cached": 0.1,
+    "price_output": 1.6,
+    "step_tokens": 16,
+    "answer_tokens": 64,
+    "max_tool_rounds": 3,
+    "timeout": 900.0,
+    "binary": null,
+    "out": "/Users/andreas/ctx-reap/benchmarks/results"
+  },
+  "host": {
+    "platform": "macOS-26.5.2-arm64-arm-64bit",
+    "machine": "arm64",
+    "python": "3.9.6"
+  },
+  "commit": "dd8b35a",
+  "binary_bytes": 12708048,
+  "binary_stripped_bytes": 12708088,
+  "arms": {
+    "off": {
+      "sessions": 6,
+      "requests": 256,
+      "input_tokens": 3310306,
+      "input_tokens_max": 24609,
+      "cached_tokens": 3166655,
+      "uncached_tokens": 143651,
+      "completion_tokens": 2499,
+      "cache_hit_ratio": 0.9566049180951851,
+      "ttft_p50_ms": 6784.2,
+      "ttft_p95_ms": 13526.8,
+      "ttft_p99_ms": 23499.6,
+      "ttft_sum_s": 1896.0,
+      "accuracy": 0.8333333333333334,
+      "accuracy_by_kind": {
+        "body": 1.0,
+        "signature": 1.0,
+        "log": 0.5
+      },
+      "tool_rounds": 4,
+      "advances": 0,
+      "warmups": 0,
+      "warmup_prompt_tokens": 0,
+      "warmup_cached_tokens": 0,
+      "restorations": 0,
+      "cost_usd": 0.3781243,
+      "recalls": {}
+    },
+    "on": {
+      "sessions": 6,
+      "requests": 254,
+      "input_tokens": 2364854,
+      "input_tokens_max": 18111,
+      "cached_tokens": 2191335,
+      "uncached_tokens": 173519,
+      "completion_tokens": 2446,
+      "cache_hit_ratio": 0.9266259143270579,
+      "ttft_p50_ms": 15105.9,
+      "ttft_p95_ms": 26381.5,
+      "ttft_p99_ms": 100356.6,
+      "ttft_sum_s": 4367.8,
+      "accuracy": 0.8333333333333334,
+      "accuracy_by_kind": {
+        "body": 0.5,
+        "signature": 1.0,
+        "log": 1.0
+      },
+      "tool_rounds": 2,
+      "advances": 6,
+      "warmups": 0,
+      "warmup_prompt_tokens": 0,
+      "warmup_cached_tokens": 0,
+      "restorations": 4,
+      "cost_usd": 0.29245469999999996,
+      "recalls": {}
+    }
+  }
+}

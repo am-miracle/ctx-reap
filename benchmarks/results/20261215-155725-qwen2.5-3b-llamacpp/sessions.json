@@ -1,0 +1,4740 @@
+{
+  "off": [
+    {
+      "session": 0,
+      "kind": "body",
+      "question": "In inventory/helpers.py, what value does the function `load_journal` assign to `spread`?",
+      "expected": "9896",
+      "answer": "The value assigned to `spread` in the `load_journal` function in inventory/helpers.py is 9896.",
+      "correct": true,
+      "tool_rounds": 1,
+      "requests": [
+        {
+          "phase": "step",
+          "ttft": 3.0130520830000003,
+          "total": 3.652601375,
+          "prompt_tokens": 733,
+          "cached_tokens": 5,
+          "completion_tokens": 16,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 2.9992585830000005,
+          "total": 3.7559284580000005,
+          "prompt_tokens": 1432,
+          "cached_tokens": 733,
+          "completion_tokens": 16,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 2.364636375,
+          "total": 2.6125022920000003,
+          "prompt_tokens": 1963,
+          "cached_tokens": 1432,
+          "completion_tokens": 7,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 2.26281275,
+          "total": 2.8262874579999995,
+          "prompt_tokens": 2470,
+          "cached_tokens": 1969,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 3.205875708999999,
+          "total": 3.5513587500000003,
+          "prompt_tokens": 3177,
+          "cached_tokens": 2477,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 2.8693596250000013,
+          "total": 3.229603917000002,
+          "prompt_tokens": 3708,
+          "cached_tokens": 3185,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 2.5328127090000017,
+          "total": 3.0507425840000018,
+          "prompt_tokens": 4219,
+          "cached_tokens": 3716,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 3.586091207999999,
+          "total": 3.9897518749999996,
+          "prompt_tokens": 4923,
+          "cached_tokens": 4226,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 2.9263101670000005,
+          "total": 3.3177073750000012,
+          "prompt_tokens": 5456,
+          "cached_tokens": 4931,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 2.7382051250000004,
+          "total": 3.0956008340000025,
+          "prompt_tokens": 5965,
+          "cached_tokens": 5464,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 3.958396499999999,
+          "total": 4.396571666999996,
+          "prompt_tokens": 6674,
+          "cached_tokens": 5972,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 3.2920939170000025,
+          "total": 3.743341875000006,
+          "prompt_tokens": 7204,
+          "cached_tokens": 6682,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 3.107302333,
+          "total": 3.4878558329999976,
+          "prompt_tokens": 7718,
+          "cached_tokens": 7212,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 4.316733041999996,
+          "total": 4.751561166999998,
+          "prompt_tokens": 8424,
+          "cached_tokens": 7725,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 3.5294429169999972,
+          "total": 3.9812691670000007,
+          "prompt_tokens": 8958,
+          "cached_tokens": 8432,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 3.2894384169999995,
+          "total": 3.698227000000003,
+          "prompt_tokens": 9466,
+          "cached_tokens": 8966,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 4.648776708,
+          "total": 5.106698042000005,
+          "prompt_tokens": 10177,
+          "cached_tokens": 9473,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 3.787246499999995,
+          "total": 4.256038958000005,
+          "prompt_tokens": 10708,
+          "cached_tokens": 10185,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 3.593063541999996,
+          "total": 4.003511833000005,
+          "prompt_tokens": 11218,
+          "cached_tokens": 10716,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 5.091630416000001,
+          "total": 5.553665916,
+          "prompt_tokens": 11924,
+          "cached_tokens": 11225,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 4.124979417000006,
+          "total": 4.6252510839999985,
+          "prompt_tokens": 12456,
+          "cached_tokens": 11932,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 3.8629097919999964,
+          "total": 4.299440583999996,
+          "prompt_tokens": 12964,
+          "cached_tokens": 12464,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 5.606284790999993,
+          "total": 6.106082165999993,
+          "prompt_tokens": 13670,
+          "cached_tokens": 12971,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 4.513958833000004,
+          "total": 5.0210443750000024,
+          "prompt_tokens": 14200,
+          "cached_tokens": 13678,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 4.345280625000001,
+          "total": 4.809594000000004,
+          "prompt_tokens": 14713,
+          "cached_tokens": 14208,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 6.145434042000005,
+          "total": 6.706574291999999,
+          "prompt_tokens": 15421,
+          "cached_tokens": 14720,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 5.187123208000003,
+          "total": 5.718875499999996,
+          "prompt_tokens": 15954,
+          "cached_tokens": 15429,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 4.8496554590000045,
+          "total": 5.334228792000005,
+          "prompt_tokens": 16461,
+          "cached_tokens": 15962,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 6.76685320899999,
+          "total": 7.310935666999981,
+          "prompt_tokens": 17169,
+          "cached_tokens": 16468,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 5.545406291999996,
+          "total": 6.100391000000002,
+          "prompt_tokens": 17702,
+          "cached_tokens": 17177,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 5.030790375000009,
+          "total": 5.5896572080000055,
+          "prompt_tokens": 18213,
+          "cached_tokens": 17710,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 7.253455791999983,
+          "total": 7.921097166999999,
+          "prompt_tokens": 18925,
+          "cached_tokens": 18221,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 6.320332457999996,
+          "total": 6.972504833000016,
+          "prompt_tokens": 19463,
+          "cached_tokens": 18934,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 5.613639082999981,
+          "total": 6.208495874999983,
+          "prompt_tokens": 19978,
+          "cached_tokens": 19472,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 8.137823707999985,
+          "total": 9.333485207999985,
+          "prompt_tokens": 20690,
+          "cached_tokens": 19986,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 7.223931792000002,
+          "total": 7.96023712500002,
+          "prompt_tokens": 21223,
+          "cached_tokens": 20699,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 6.643753583999995,
+          "total": 7.46183025000002,
+          "prompt_tokens": 21736,
+          "cached_tokens": 21232,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 9.012093416999988,
+          "total": 9.760650666999993,
+          "prompt_tokens": 22449,
+          "cached_tokens": 21744,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 6.923360792000011,
+          "total": 7.669100541999995,
+          "prompt_tokens": 22981,
+          "cached_tokens": 22458,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 6.441207208000009,
+          "total": 7.096287665999995,
+          "prompt_tokens": 23493,
+          "cached_tokens": 22990,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 7.712962250000004,
+          "total": 8.544788957999998,
+          "prompt_tokens": 24093,
+          "cached_tokens": 23501,
+          "completion_tokens": 11,
+          "tool_calls": []
+        },
+        {
+          "phase": "answer",
+          "ttft": 1.3983227500000055,
+          "total": 2.479814833000006,
+          "prompt_tokens": 24128,
+          "cached_tokens": 24093,
+          "completion_tokens": 22,
+          "tool_calls": [
+            "read_file"
+          ]
+        },
+        {
+          "phase": "answer",
+          "ttft": 6.1113932920000025,
+          "total": 8.181984957999987,
+          "prompt_tokens": 24609,
+          "cached_tokens": 24149,
+          "completion_tokens": 26,
+          "tool_calls": []
+        }
+      ]
+    },
+    {
+      "session": 1,
+      "kind": "signature",
+      "question": "In billing/helpers.py, what is the default value of the `capacity` parameter of `seal_lease`?",
+      "expected": "8297",
+      "answer": "The default value of the `capacity` parameter of `seal_lease` is 8297.",
+      "correct": true,
+      "tool_rounds": 1,
+      "requests": [
+        {
+          "phase": "step",
+          "ttft": 2.520599874999988,
+          "total": 3.1817050409999865,
+          "prompt_tokens": 734,
+          "cached_tokens": 243,
+          "completion_tokens": 16,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 3.365480292000001,
+          "total": 3.998976875000011,
+          "prompt_tokens": 1437,
+          "cached_tokens": 734,
+          "completion_tokens": 16,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 2.820883834,
+          "total": 3.0946106250000014,
+          "prompt_tokens": 1961,
+          "cached_tokens": 1437,
+          "completion_tokens": 7,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 2.6525961250000023,
+          "total": 2.9721079580000094,
+          "prompt_tokens": 2468,
+          "cached_tokens": 1967,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 3.7627875409999945,
+          "total": 4.123792750000007,
+          "prompt_tokens": 3177,
+          "cached_tokens": 2475,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 3.0808453330000134,
+          "total": 3.4497912079999935,
+          "prompt_tokens": 3712,
+          "cached_tokens": 3185,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 2.915174291999989,
+          "total": 3.2791739589999906,
+          "prompt_tokens": 4222,
+          "cached_tokens": 3720,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 4.42779891699999,
+          "total": 4.873222874999982,
+          "prompt_tokens": 4928,
+          "cached_tokens": 4229,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 3.7036297089999834,
+          "total": 4.166198791999989,
+          "prompt_tokens": 5458,
+          "cached_tokens": 4936,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 3.581744624999999,
+          "total": 4.001360833000035,
+          "prompt_tokens": 5969,
+          "cached_tokens": 5466,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 5.207976916999996,
+          "total": 5.690593583000009,
+          "prompt_tokens": 6674,
+          "cached_tokens": 5976,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 4.325238541000033,
+          "total": 4.905945000000031,
+          "prompt_tokens": 7205,
+          "cached_tokens": 6682,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 5.343042375000039,
+          "total": 5.982033583000032,
+          "prompt_tokens": 7715,
+          "cached_tokens": 7213,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 9.417296625000006,
+          "total": 10.273814084000037,
+          "prompt_tokens": 8421,
+          "cached_tokens": 7722,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 8.343887208000012,
+          "total": 9.128127957999993,
+          "prompt_tokens": 8952,
+          "cached_tokens": 8429,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 5.805734290999965,
+          "total": 6.333712999999989,
+          "prompt_tokens": 9462,
+          "cached_tokens": 8960,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 7.001754167000001,
+          "total": 7.624017084000002,
+          "prompt_tokens": 10167,
+          "cached_tokens": 9469,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 5.79075308299997,
+          "total": 6.392704125000023,
+          "prompt_tokens": 10698,
+          "cached_tokens": 10175,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 5.831163666999998,
+          "total": 6.469036667000012,
+          "prompt_tokens": 11209,
+          "cached_tokens": 10706,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 8.392489249999983,
+          "total": 9.060825249999994,
+          "prompt_tokens": 11912,
+          "cached_tokens": 11216,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 6.444552583000018,
+          "total": 7.078174290999982,
+          "prompt_tokens": 12445,
+          "cached_tokens": 11920,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 6.130700957999977,
+          "total": 6.744915790999983,
+          "prompt_tokens": 12959,
+          "cached_tokens": 12453,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 9.07899783399995,
+          "total": 9.85119279199995,
+          "prompt_tokens": 13665,
+          "cached_tokens": 12966,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 7.2365259169999945,
+          "total": 7.907026624999958,
+          "prompt_tokens": 14200,
+          "cached_tokens": 13673,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 6.491370749999987,
+          "total": 7.130896415999985,
+          "prompt_tokens": 14714,
+          "cached_tokens": 14208,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 9.32787562499999,
+          "total": 10.039975000000027,
+          "prompt_tokens": 15418,
+          "cached_tokens": 14721,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 7.682951291999984,
+          "total": 8.392580957999996,
+          "prompt_tokens": 15953,
+          "cached_tokens": 15426,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 6.951252459000045,
+          "total": 7.600117209000018,
+          "prompt_tokens": 16461,
+          "cached_tokens": 15961,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 9.796442291999995,
+          "total": 10.487933417000022,
+          "prompt_tokens": 17168,
+          "cached_tokens": 16468,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 8.049396750000028,
+          "total": 8.876988083000015,
+          "prompt_tokens": 17699,
+          "cached_tokens": 17176,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 7.464261458999999,
+          "total": 8.215322708999963,
+          "prompt_tokens": 18211,
+          "cached_tokens": 17707,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 10.784337832999995,
+          "total": 11.741361208,
+          "prompt_tokens": 18918,
+          "cached_tokens": 18219,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 9.553993917000014,
+          "total": 10.417221250000011,
+          "prompt_tokens": 19453,
+          "cached_tokens": 18927,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 9.13503154099999,
+          "total": 10.012821332999977,
+          "prompt_tokens": 19963,
+          "cached_tokens": 19462,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 13.624478374999967,
+          "total": 14.664820916999986,
+          "prompt_tokens": 20672,
+          "cached_tokens": 19971,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 11.891957165999997,
+          "total": 12.873173957999995,
+          "prompt_tokens": 21207,
+          "cached_tokens": 20681,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 9.083622082999966,
+          "total": 9.981548332999978,
+          "prompt_tokens": 21720,
+          "cached_tokens": 21216,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 13.090774417000034,
+          "total": 14.08473708300005,
+          "prompt_tokens": 22430,
+          "cached_tokens": 21728,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 10.478683041999943,
+          "total": 11.424855499999921,
+          "prompt_tokens": 22964,
+          "cached_tokens": 22439,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 9.377713917000051,
+          "total": 10.294014333000064,
+          "prompt_tokens": 23480,
+          "cached_tokens": 22973,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 13.494281500000056,
+          "total": 14.887074833000042,
+          "prompt_tokens": 24066,
+          "cached_tokens": 23488,
+          "completion_tokens": 13,
+          "tool_calls": []
+        },
+        {
+          "phase": "answer",
+          "ttft": 1.891516958000011,
+          "total": 3.3308406249999507,
+          "prompt_tokens": 24105,
+          "cached_tokens": 24066,
+          "completion_tokens": 22,
+          "tool_calls": [
+            "read_file"
+          ]
+        },
+        {
+          "phase": "answer",
+          "ttft": 10.423926209000001,
+          "total": 13.177739999999972,
+          "prompt_tokens": 24587,
+          "cached_tokens": 24126,
+          "completion_tokens": 24,
+          "tool_calls": []
+        }
+      ]
+    },
+    {
+      "session": 2,
+      "kind": "log",
+      "question": "Which error code did the failing test in the test run report?",
+      "expected": "E2391",
+      "answer": "4738",
+      "correct": false,
+      "tool_rounds": 0,
+      "requests": [
+        {
+          "phase": "step",
+          "ttft": 5.098273917000029,
+          "total": 6.150817708999966,
+          "prompt_tokens": 823,
+          "cached_tokens": 242,
+          "completion_tokens": 16,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 4.167574374999958,
+          "total": 5.322598125000013,
+          "prompt_tokens": 1324,
+          "cached_tokens": 823,
+          "completion_tokens": 16,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 6.6742189589999725,
+          "total": 7.031402958999934,
+          "prompt_tokens": 2024,
+          "cached_tokens": 1324,
+          "completion_tokens": 7,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 4.459416416999943,
+          "total": 4.814921832999971,
+          "prompt_tokens": 2549,
+          "cached_tokens": 2030,
+          "completion_tokens": 7,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 4.774779708000096,
+          "total": 5.3430913750000855,
+          "prompt_tokens": 3057,
+          "cached_tokens": 2555,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 7.4605936660000225,
+          "total": 8.025108415999966,
+          "prompt_tokens": 3761,
+          "cached_tokens": 3064,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 5.220143291999989,
+          "total": 5.7841054589999885,
+          "prompt_tokens": 4296,
+          "cached_tokens": 3769,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 4.66928966699993,
+          "total": 5.211035917000004,
+          "prompt_tokens": 4805,
+          "cached_tokens": 4304,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 7.384987792000061,
+          "total": 8.02303649999999,
+          "prompt_tokens": 5512,
+          "cached_tokens": 4812,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 5.722751125000059,
+          "total": 6.347535042000004,
+          "prompt_tokens": 6045,
+          "cached_tokens": 5520,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 5.3907965419999755,
+          "total": 5.977578750000021,
+          "prompt_tokens": 6554,
+          "cached_tokens": 6053,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 8.467711042000019,
+          "total": 9.109186249999993,
+          "prompt_tokens": 7264,
+          "cached_tokens": 6561,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 7.082640999999967,
+          "total": 7.828992833000029,
+          "prompt_tokens": 7795,
+          "cached_tokens": 7272,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 6.316614582999932,
+          "total": 6.897501332999923,
+          "prompt_tokens": 8304,
+          "cached_tokens": 7803,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 8.633072291999952,
+          "total": 9.29254545799995,
+          "prompt_tokens": 9009,
+          "cached_tokens": 8311,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 6.655844666999997,
+          "total": 7.399538207999967,
+          "prompt_tokens": 9541,
+          "cached_tokens": 9017,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 6.654997666999975,
+          "total": 7.285211000000004,
+          "prompt_tokens": 10052,
+          "cached_tokens": 9549,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 8.811833875000048,
+          "total": 9.50889600000005,
+          "prompt_tokens": 10758,
+          "cached_tokens": 10059,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 7.7019185829999515,
+          "total": 8.396248124999943,
+          "prompt_tokens": 11289,
+          "cached_tokens": 10766,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 6.296290290999991,
+          "total": 6.93167604100006,
+          "prompt_tokens": 11799,
+          "cached_tokens": 11297,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 9.347691417000078,
+          "total": 10.077296667000041,
+          "prompt_tokens": 12503,
+          "cached_tokens": 11806,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 8.658580375000042,
+          "total": 9.336730875000057,
+          "prompt_tokens": 13037,
+          "cached_tokens": 12511,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 6.687351625000019,
+          "total": 7.370485416999941,
+          "prompt_tokens": 13549,
+          "cached_tokens": 13045,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 10.021244707999927,
+          "total": 10.781462332999922,
+          "prompt_tokens": 14257,
+          "cached_tokens": 13556,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 8.625732624999955,
+          "total": 9.408983708999926,
+          "prompt_tokens": 14792,
+          "cached_tokens": 14265,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 10.774237582999945,
+          "total": 11.658664832999989,
+          "prompt_tokens": 15306,
+          "cached_tokens": 14800,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 13.398143166999944,
+          "total": 14.342549541999915,
+          "prompt_tokens": 16011,
+          "cached_tokens": 15313,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 11.036567334000097,
+          "total": 11.823366375000091,
+          "prompt_tokens": 16541,
+          "cached_tokens": 16019,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 8.722488582999972,
+          "total": 9.514670416000058,
+          "prompt_tokens": 17057,
+          "cached_tokens": 16549,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 13.779375125000001,
+          "total": 14.79217745799997,
+          "prompt_tokens": 17768,
+          "cached_tokens": 17064,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 11.57839004199991,
+          "total": 12.391760750000003,
+          "prompt_tokens": 18302,
+          "cached_tokens": 17776,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 11.008680708000043,
+          "total": 12.22016833300006,
+          "prompt_tokens": 18811,
+          "cached_tokens": 18310,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 13.45569487499995,
+          "total": 14.626623541999948,
+          "prompt_tokens": 19521,
+          "cached_tokens": 18819,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 13.410536332999982,
+          "total": 14.620954458000028,
+          "prompt_tokens": 20058,
+          "cached_tokens": 19530,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 11.927578333000042,
+          "total": 12.911774916000013,
+          "prompt_tokens": 20570,
+          "cached_tokens": 20067,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 15.569844708000005,
+          "total": 16.65233845800003,
+          "prompt_tokens": 21280,
+          "cached_tokens": 20578,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 11.900335959000017,
+          "total": 12.933348417000047,
+          "prompt_tokens": 21814,
+          "cached_tokens": 21289,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 10.378199750000022,
+          "total": 11.365816375000009,
+          "prompt_tokens": 22327,
+          "cached_tokens": 21823,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 15.718084792000013,
+          "total": 16.82208804200002,
+          "prompt_tokens": 23034,
+          "cached_tokens": 22335,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 11.81039970900008,
+          "total": 12.883515708999994,
+          "prompt_tokens": 23568,
+          "cached_tokens": 23043,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 12.12739375000001,
+          "total": 13.587232792000009,
+          "prompt_tokens": 24081,
+          "cached_tokens": 23577,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "answer",
+          "ttft": 1.3901120409999521,
+          "total": 1.965624582999908,
+          "prompt_tokens": 24112,
+          "cached_tokens": 24089,
+          "completion_tokens": 5,
+          "tool_calls": []
+        }
+      ]
+    },
+    {
+      "session": 3,
+      "kind": "body",
+      "question": "In search/helpers.py, what value does the function `probe_cursor` assign to `budget`?",
+      "expected": "4141",
+      "answer": "In search/helpers.py, the function `probe_cursor` assigns the value `4141` to `budget`.",
+      "correct": true,
+      "tool_rounds": 1,
+      "requests": [
+        {
+          "phase": "step",
+          "ttft": 4.409461333999957,
+          "total": 5.877389708999999,
+          "prompt_tokens": 738,
+          "cached_tokens": 242,
+          "completion_tokens": 16,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 6.42472516600003,
+          "total": 7.2605979160000516,
+          "prompt_tokens": 1437,
+          "cached_tokens": 738,
+          "completion_tokens": 15,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 5.099971500000038,
+          "total": 5.528733375000002,
+          "prompt_tokens": 1959,
+          "cached_tokens": 1437,
+          "completion_tokens": 6,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 4.928317915999969,
+          "total": 5.430674208000028,
+          "prompt_tokens": 2469,
+          "cached_tokens": 1964,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 6.972932249999985,
+          "total": 7.477741041999934,
+          "prompt_tokens": 3172,
+          "cached_tokens": 2476,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 5.546230125000079,
+          "total": 6.082539084000018,
+          "prompt_tokens": 3700,
+          "cached_tokens": 3179,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 4.975663624999925,
+          "total": 5.522981333999951,
+          "prompt_tokens": 4208,
+          "cached_tokens": 3707,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 7.133728499999961,
+          "total": 7.726986541999963,
+          "prompt_tokens": 4917,
+          "cached_tokens": 4215,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 8.255391874999987,
+          "total": 8.954483125000024,
+          "prompt_tokens": 5445,
+          "cached_tokens": 4924,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 7.187567833999992,
+          "total": 7.865150834000133,
+          "prompt_tokens": 5953,
+          "cached_tokens": 5452,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 8.134429999999838,
+          "total": 8.787330291999979,
+          "prompt_tokens": 6657,
+          "cached_tokens": 5960,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 8.305154124999945,
+          "total": 8.873741375000009,
+          "prompt_tokens": 7186,
+          "cached_tokens": 6664,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 5.997260707999885,
+          "total": 6.687870457999907,
+          "prompt_tokens": 7697,
+          "cached_tokens": 7193,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 9.929300667000007,
+          "total": 10.538466333000088,
+          "prompt_tokens": 8401,
+          "cached_tokens": 7704,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 7.02656908300014,
+          "total": 7.788422916000172,
+          "prompt_tokens": 8934,
+          "cached_tokens": 8408,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 7.4397265829998105,
+          "total": 8.03519137499984,
+          "prompt_tokens": 9446,
+          "cached_tokens": 8941,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 9.145061124999984,
+          "total": 9.775560207999888,
+          "prompt_tokens": 10152,
+          "cached_tokens": 9453,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 6.996133999999984,
+          "total": 7.605787082999996,
+          "prompt_tokens": 10681,
+          "cached_tokens": 10159,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 6.801567374999877,
+          "total": 7.470616124999879,
+          "prompt_tokens": 11190,
+          "cached_tokens": 10688,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 9.373202124999807,
+          "total": 9.98479066699997,
+          "prompt_tokens": 11894,
+          "cached_tokens": 11197,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 7.957214124999837,
+          "total": 8.614376125000035,
+          "prompt_tokens": 12426,
+          "cached_tokens": 11901,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 7.308924583999897,
+          "total": 8.12361129199985,
+          "prompt_tokens": 12932,
+          "cached_tokens": 12433,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 10.29556608400003,
+          "total": 10.950362959000131,
+          "prompt_tokens": 13634,
+          "cached_tokens": 12939,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 8.386754707999899,
+          "total": 9.045347165999829,
+          "prompt_tokens": 14166,
+          "cached_tokens": 13641,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 7.284960459000104,
+          "total": 8.00267000000008,
+          "prompt_tokens": 14676,
+          "cached_tokens": 14173,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 10.58653354199987,
+          "total": 11.267708459000005,
+          "prompt_tokens": 15380,
+          "cached_tokens": 14683,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 8.263909624999997,
+          "total": 8.938790666000159,
+          "prompt_tokens": 15909,
+          "cached_tokens": 15387,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 7.574585458000001,
+          "total": 8.284558208000135,
+          "prompt_tokens": 16414,
+          "cached_tokens": 15916,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 11.218288499999971,
+          "total": 11.90028095799994,
+          "prompt_tokens": 17117,
+          "cached_tokens": 16421,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 8.681316041999935,
+          "total": 9.396771499999886,
+          "prompt_tokens": 17645,
+          "cached_tokens": 17124,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 8.204064457999948,
+          "total": 9.052665124999976,
+          "prompt_tokens": 18158,
+          "cached_tokens": 17652,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 11.801882958000078,
+          "total": 12.634482916000024,
+          "prompt_tokens": 18868,
+          "cached_tokens": 18166,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 9.328054374999965,
+          "total": 10.136922124999955,
+          "prompt_tokens": 19401,
+          "cached_tokens": 18876,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 8.326517458999888,
+          "total": 9.20197954199989,
+          "prompt_tokens": 19913,
+          "cached_tokens": 19409,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 11.847599625000157,
+          "total": 12.700582625000152,
+          "prompt_tokens": 20620,
+          "cached_tokens": 19921,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 9.923548540999946,
+          "total": 10.771578999999974,
+          "prompt_tokens": 21151,
+          "cached_tokens": 20628,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 9.420147833000101,
+          "total": 10.343689625000025,
+          "prompt_tokens": 21660,
+          "cached_tokens": 21159,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 12.61188541699994,
+          "total": 13.493454666999924,
+          "prompt_tokens": 22367,
+          "cached_tokens": 21668,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 11.182676375000028,
+          "total": 12.085980500000005,
+          "prompt_tokens": 22900,
+          "cached_tokens": 22375,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 10.211179540999865,
+          "total": 11.139203832999783,
+          "prompt_tokens": 23414,
+          "cached_tokens": 22908,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 12.882128125000008,
+          "total": 14.470577250000133,
+          "prompt_tokens": 24013,
+          "cached_tokens": 23422,
+          "completion_tokens": 15,
+          "tool_calls": []
+        },
+        {
+          "phase": "answer",
+          "ttft": 1.8269497080000292,
+          "total": 3.2838265829998363,
+          "prompt_tokens": 24048,
+          "cached_tokens": 24013,
+          "completion_tokens": 22,
+          "tool_calls": [
+            "read_file"
+          ]
+        },
+        {
+          "phase": "answer",
+          "ttft": 11.014683041999888,
+          "total": 13.883962999999994,
+          "prompt_tokens": 24534,
+          "cached_tokens": 24069,
+          "completion_tokens": 25,
+          "tool_calls": []
+        }
+      ]
+    },
+    {
+      "session": 4,
+      "kind": "signature",
+      "question": "In payments/helpers.py, what is the default value of the `attempts` parameter of `resolve_segment`?",
+      "expected": "6528",
+      "answer": "The default value of the `attempts` parameter of `resolve_segment` is 6528.",
+      "correct": true,
+      "tool_rounds": 1,
+      "requests": [
+        {
+          "phase": "step",
+          "ttft": 4.154969707999953,
+          "total": 5.497992040999861,
+          "prompt_tokens": 734,
+          "cached_tokens": 243,
+          "completion_tokens": 16,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 6.85245266700008,
+          "total": 7.745021584000142,
+          "prompt_tokens": 1433,
+          "cached_tokens": 734,
+          "completion_tokens": 16,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 3.981645583000045,
+          "total": 4.3660466670000915,
+          "prompt_tokens": 1958,
+          "cached_tokens": 1433,
+          "completion_tokens": 7,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 4.345691833000046,
+          "total": 5.415661250000085,
+          "prompt_tokens": 2463,
+          "cached_tokens": 1964,
+          "completion_tokens": 16,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 6.966237916999944,
+          "total": 7.498915458000056,
+          "prompt_tokens": 3168,
+          "cached_tokens": 2463,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 4.872439957999859,
+          "total": 5.443491457999926,
+          "prompt_tokens": 3702,
+          "cached_tokens": 3176,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 4.785216042000002,
+          "total": 5.336076166999874,
+          "prompt_tokens": 4210,
+          "cached_tokens": 3710,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 8.583698416999823,
+          "total": 9.286898666999832,
+          "prompt_tokens": 4918,
+          "cached_tokens": 4217,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 6.451966875000153,
+          "total": 7.104327916000102,
+          "prompt_tokens": 5448,
+          "cached_tokens": 4926,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 5.56371316700006,
+          "total": 6.139707458999965,
+          "prompt_tokens": 5961,
+          "cached_tokens": 5456,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 8.015918790999876,
+          "total": 8.70519383299984,
+          "prompt_tokens": 6668,
+          "cached_tokens": 5968,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 7.335981250000032,
+          "total": 8.111808208000184,
+          "prompt_tokens": 7198,
+          "cached_tokens": 6676,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 5.955414459000167,
+          "total": 6.552422084,
+          "prompt_tokens": 7707,
+          "cached_tokens": 7206,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 8.738759583000046,
+          "total": 9.431151582999973,
+          "prompt_tokens": 8414,
+          "cached_tokens": 7714,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 6.633831916999952,
+          "total": 7.317227332999892,
+          "prompt_tokens": 8943,
+          "cached_tokens": 8422,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 7.035461749999968,
+          "total": 7.70904937499995,
+          "prompt_tokens": 9450,
+          "cached_tokens": 8951,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 9.00865849999991,
+          "total": 9.692540042000019,
+          "prompt_tokens": 10159,
+          "cached_tokens": 9457,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 7.473399958000073,
+          "total": 8.168060666999963,
+          "prompt_tokens": 10691,
+          "cached_tokens": 10167,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 6.693812833000038,
+          "total": 7.349657540999942,
+          "prompt_tokens": 11205,
+          "cached_tokens": 10699,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 9.575922125000034,
+          "total": 10.284068124999976,
+          "prompt_tokens": 11915,
+          "cached_tokens": 11212,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 8.294883542000207,
+          "total": 9.066508292000208,
+          "prompt_tokens": 12447,
+          "cached_tokens": 11923,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 7.275828125000089,
+          "total": 7.977770749999991,
+          "prompt_tokens": 12959,
+          "cached_tokens": 12455,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 10.436721749999833,
+          "total": 11.199412291999806,
+          "prompt_tokens": 13667,
+          "cached_tokens": 12966,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 8.655904041999975,
+          "total": 9.44615233400009,
+          "prompt_tokens": 14198,
+          "cached_tokens": 13675,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 8.469249750000017,
+          "total": 9.160668375000114,
+          "prompt_tokens": 14711,
+          "cached_tokens": 14206,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 12.016954124999984,
+          "total": 12.825869833999832,
+          "prompt_tokens": 15418,
+          "cached_tokens": 14718,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 9.891573916000198,
+          "total": 10.843884750000143,
+          "prompt_tokens": 15949,
+          "cached_tokens": 15426,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 9.210634458000186,
+          "total": 10.080150667000225,
+          "prompt_tokens": 16459,
+          "cached_tokens": 15957,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 12.083993000000191,
+          "total": 12.893197416000021,
+          "prompt_tokens": 17165,
+          "cached_tokens": 16466,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 9.193136999999979,
+          "total": 10.011147166,
+          "prompt_tokens": 17696,
+          "cached_tokens": 17173,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 8.288355832999969,
+          "total": 9.159545249999837,
+          "prompt_tokens": 18204,
+          "cached_tokens": 17704,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 11.832958165999798,
+          "total": 12.798743082999863,
+          "prompt_tokens": 18913,
+          "cached_tokens": 18212,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 9.98377041699996,
+          "total": 10.916493499999888,
+          "prompt_tokens": 19447,
+          "cached_tokens": 18922,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 9.086506957999973,
+          "total": 9.990944249999984,
+          "prompt_tokens": 19959,
+          "cached_tokens": 19456,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 15.442006624999976,
+          "total": 16.019588583000086,
+          "prompt_tokens": 20667,
+          "cached_tokens": 19967,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 5.889057833000152,
+          "total": 6.577773416000127,
+          "prompt_tokens": 21200,
+          "cached_tokens": 20676,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 5.2881362499999796,
+          "total": 5.875071792000199,
+          "prompt_tokens": 21714,
+          "cached_tokens": 21209,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 7.273093083000049,
+          "total": 7.967599082999868,
+          "prompt_tokens": 22424,
+          "cached_tokens": 21722,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 5.8804704169999695,
+          "total": 6.5602082089999385,
+          "prompt_tokens": 22957,
+          "cached_tokens": 22433,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 5.304869124999868,
+          "total": 5.925987458000009,
+          "prompt_tokens": 23470,
+          "cached_tokens": 22966,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 6.453666333000001,
+          "total": 7.448962166999991,
+          "prompt_tokens": 24065,
+          "cached_tokens": 23478,
+          "completion_tokens": 14,
+          "tool_calls": []
+        },
+        {
+          "phase": "answer",
+          "ttft": 1.2761010839999472,
+          "total": 2.25242620899985,
+          "prompt_tokens": 24103,
+          "cached_tokens": 24065,
+          "completion_tokens": 22,
+          "tool_calls": [
+            "read_file"
+          ]
+        },
+        {
+          "phase": "answer",
+          "ttft": 5.170729083999959,
+          "total": 6.857294084000159,
+          "prompt_tokens": 24585,
+          "cached_tokens": 24124,
+          "completion_tokens": 23,
+          "tool_calls": []
+        }
+      ]
+    },
+    {
+      "session": 5,
+      "kind": "log",
+      "question": "Which error code did the failing test in the test run report?",
+      "expected": "E8765",
+      "answer": "The failing test in the test run reported an error code of E8765.",
+      "correct": true,
+      "tool_rounds": 0,
+      "requests": [
+        {
+          "phase": "step",
+          "ttft": 2.6689080000001013,
+          "total": 3.257231667000042,
+          "prompt_tokens": 881,
+          "cached_tokens": 242,
+          "completion_tokens": 16,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 2.086454250000088,
+          "total": 2.6845575410000038,
+          "prompt_tokens": 1385,
+          "cached_tokens": 881,
+          "completion_tokens": 16,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 2.994298082999876,
+          "total": 3.284955957999955,
+          "prompt_tokens": 2087,
+          "cached_tokens": 1385,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 2.600494124999841,
+          "total": 2.8976867919998313,
+          "prompt_tokens": 2623,
+          "cached_tokens": 2094,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 2.412917000000107,
+          "total": 2.7137122500000714,
+          "prompt_tokens": 3137,
+          "cached_tokens": 2630,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 3.615364250000084,
+          "total": 4.013535499999989,
+          "prompt_tokens": 3849,
+          "cached_tokens": 3144,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 2.910116667000011,
+          "total": 3.350911666999991,
+          "prompt_tokens": 4385,
+          "cached_tokens": 3858,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 2.8827464999999393,
+          "total": 3.871461959000044,
+          "prompt_tokens": 4902,
+          "cached_tokens": 4394,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 19.246803833000058,
+          "total": 21.18966508299991,
+          "prompt_tokens": 5612,
+          "cached_tokens": 4909,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 16.113069750000022,
+          "total": 16.519233916000076,
+          "prompt_tokens": 6148,
+          "cached_tokens": 5621,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 3.545987250000053,
+          "total": 3.948336124999969,
+          "prompt_tokens": 6663,
+          "cached_tokens": 6157,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 4.389205040999968,
+          "total": 4.930855332999954,
+          "prompt_tokens": 7373,
+          "cached_tokens": 6670,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 4.424854084000117,
+          "total": 5.097457916999929,
+          "prompt_tokens": 7910,
+          "cached_tokens": 7382,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 4.96384141700014,
+          "total": 5.457530833999954,
+          "prompt_tokens": 8428,
+          "cached_tokens": 7919,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 16.572302834000084,
+          "total": 18.674337124999965,
+          "prompt_tokens": 9139,
+          "cached_tokens": 8435,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 11.04301333400008,
+          "total": 11.59896079200007,
+          "prompt_tokens": 9676,
+          "cached_tokens": 9148,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 4.001339458000075,
+          "total": 4.427533125000082,
+          "prompt_tokens": 10188,
+          "cached_tokens": 9685,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 4.872736874999873,
+          "total": 5.379874624999957,
+          "prompt_tokens": 10899,
+          "cached_tokens": 10195,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 4.109217250000029,
+          "total": 4.64522754199993,
+          "prompt_tokens": 11437,
+          "cached_tokens": 10908,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 3.7439577089999148,
+          "total": 4.165378874999988,
+          "prompt_tokens": 11956,
+          "cached_tokens": 11446,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 5.244884457999888,
+          "total": 5.773715374999938,
+          "prompt_tokens": 12665,
+          "cached_tokens": 11963,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 4.440063959000099,
+          "total": 4.988195208999969,
+          "prompt_tokens": 13203,
+          "cached_tokens": 12674,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 3.9395646250000027,
+          "total": 4.380353790999834,
+          "prompt_tokens": 13714,
+          "cached_tokens": 13212,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 5.631485500000053,
+          "total": 6.200197749999916,
+          "prompt_tokens": 14426,
+          "cached_tokens": 13721,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 4.588747415999933,
+          "total": 5.161754374999873,
+          "prompt_tokens": 14962,
+          "cached_tokens": 14435,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 4.146432083000036,
+          "total": 4.60891966600002,
+          "prompt_tokens": 15473,
+          "cached_tokens": 14971,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 5.908453166000072,
+          "total": 6.491738541000132,
+          "prompt_tokens": 16184,
+          "cached_tokens": 15480,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 4.8692999169998075,
+          "total": 5.481887916999995,
+          "prompt_tokens": 16719,
+          "cached_tokens": 16193,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 4.481070750000072,
+          "total": 4.957790208000006,
+          "prompt_tokens": 17228,
+          "cached_tokens": 16728,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 6.23169929200003,
+          "total": 6.832844000000023,
+          "prompt_tokens": 17939,
+          "cached_tokens": 17235,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 5.22189533300002,
+          "total": 5.8369740830000865,
+          "prompt_tokens": 18476,
+          "cached_tokens": 17948,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 4.62999820899995,
+          "total": 5.189784208999981,
+          "prompt_tokens": 18987,
+          "cached_tokens": 18485,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 7.240210208999997,
+          "total": 7.963730500000111,
+          "prompt_tokens": 19700,
+          "cached_tokens": 18995,
+          "completion_tokens": 11,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 6.487393666000116,
+          "total": 7.48094804099992,
+          "prompt_tokens": 20242,
+          "cached_tokens": 19710,
+          "completion_tokens": 11,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 16.605952125000158,
+          "total": 19.295108042000038,
+          "prompt_tokens": 20758,
+          "cached_tokens": 20252,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 36.74217812500001,
+          "total": 40.17382604199997,
+          "prompt_tokens": 21467,
+          "cached_tokens": 20766,
+          "completion_tokens": 11,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 29.95137200000022,
+          "total": 33.397820334000016,
+          "prompt_tokens": 22010,
+          "cached_tokens": 21477,
+          "completion_tokens": 11,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 27.757976041999882,
+          "total": 30.531758250000166,
+          "prompt_tokens": 22528,
+          "cached_tokens": 22020,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 20.01556170899994,
+          "total": 20.80422170899965,
+          "prompt_tokens": 23238,
+          "cached_tokens": 22536,
+          "completion_tokens": 11,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 7.24017291600012,
+          "total": 8.019621625000127,
+          "prompt_tokens": 23779,
+          "cached_tokens": 23248,
+          "completion_tokens": 11,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 6.2208667500003685,
+          "total": 6.880983958000343,
+          "prompt_tokens": 24294,
+          "cached_tokens": 23789,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "answer",
+          "ttft": 0.6376613750003344,
+          "total": 2.003058708000026,
+          "prompt_tokens": 24325,
+          "cached_tokens": 24302,
+          "completion_tokens": 19,
+          "tool_calls": []
+        }
+      ]
+    }
+  ],
+  "on": [
+    {
+      "session": 0,
+      "kind": "body",
+      "question": "In inventory/helpers.py, what value does the function `load_journal` assign to `spread`?",
+      "expected": "9896",
+      "answer": "4909",
+      "correct": false,
+      "tool_rounds": 0,
+      "requests": [
+        {
+          "phase": "step",
+          "ttft": 4.340072458000122,
+          "total": 4.993495832999997,
+          "prompt_tokens": 905,
+          "cached_tokens": 5,
+          "completion_tokens": 16,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 3.550434166999821,
+          "total": 4.1975397090000115,
+          "prompt_tokens": 1604,
+          "cached_tokens": 905,
+          "completion_tokens": 16,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 5.336883250000028,
+          "total": 6.390269167000042,
+          "prompt_tokens": 2135,
+          "cached_tokens": 1604,
+          "completion_tokens": 7,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 11.65201558400031,
+          "total": 12.916932500000257,
+          "prompt_tokens": 2642,
+          "cached_tokens": 2141,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 16.83170125000015,
+          "total": 18.329229208000015,
+          "prompt_tokens": 3349,
+          "cached_tokens": 2649,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 13.470280209000066,
+          "total": 15.017063333999886,
+          "prompt_tokens": 3880,
+          "cached_tokens": 3357,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 13.142765874999895,
+          "total": 14.583568916999866,
+          "prompt_tokens": 4391,
+          "cached_tokens": 3888,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 18.760340165999878,
+          "total": 20.404343207999773,
+          "prompt_tokens": 5095,
+          "cached_tokens": 4398,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 15.313166666999678,
+          "total": 17.011385667000013,
+          "prompt_tokens": 5628,
+          "cached_tokens": 5103,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 9.57619187499995,
+          "total": 9.921963042000243,
+          "prompt_tokens": 6137,
+          "cached_tokens": 5636,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 4.821098333999998,
+          "total": 5.381140250000044,
+          "prompt_tokens": 6846,
+          "cached_tokens": 6144,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 4.18210395899996,
+          "total": 4.644760749999932,
+          "prompt_tokens": 7376,
+          "cached_tokens": 6854,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 3.7382897920001597,
+          "total": 4.163294459000099,
+          "prompt_tokens": 7890,
+          "cached_tokens": 7384,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 5.6226476249999,
+          "total": 6.144378541999686,
+          "prompt_tokens": 8596,
+          "cached_tokens": 7897,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 4.668177707999803,
+          "total": 5.170223499999793,
+          "prompt_tokens": 9130,
+          "cached_tokens": 8604,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 4.2600364590002755,
+          "total": 4.71753391700031,
+          "prompt_tokens": 9638,
+          "cached_tokens": 9138,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 6.453826957999809,
+          "total": 8.489330999999765,
+          "prompt_tokens": 10349,
+          "cached_tokens": 9645,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 19.764123291000033,
+          "total": 21.833848082999793,
+          "prompt_tokens": 10880,
+          "cached_tokens": 10357,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 18.293875333000415,
+          "total": 20.133546542000204,
+          "prompt_tokens": 11390,
+          "cached_tokens": 10888,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 26.418367375000344,
+          "total": 28.53569720800033,
+          "prompt_tokens": 12096,
+          "cached_tokens": 11397,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 21.525738249999904,
+          "total": 23.66849716700017,
+          "prompt_tokens": 12628,
+          "cached_tokens": 12104,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 8.516631333999612,
+          "total": 9.062857791999704,
+          "prompt_tokens": 13136,
+          "cached_tokens": 12636,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 9.305460166000103,
+          "total": 9.898607416000232,
+          "prompt_tokens": 13842,
+          "cached_tokens": 13143,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 6.318497499999921,
+          "total": 7.01202208299992,
+          "prompt_tokens": 14372,
+          "cached_tokens": 13850,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 6.113473666999653,
+          "total": 6.743364499999643,
+          "prompt_tokens": 14885,
+          "cached_tokens": 14380,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 8.949618499999815,
+          "total": 9.652927624999847,
+          "prompt_tokens": 15593,
+          "cached_tokens": 14892,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 7.6575026659998,
+          "total": 8.417569582999931,
+          "prompt_tokens": 16126,
+          "cached_tokens": 15601,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 20.90545879199999,
+          "total": 23.034043250000195,
+          "prompt_tokens": 16633,
+          "cached_tokens": 16134,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 32.20363508299988,
+          "total": 34.65928654199979,
+          "prompt_tokens": 17341,
+          "cached_tokens": 16640,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 26.36167774999967,
+          "total": 28.90828270799966,
+          "prompt_tokens": 17874,
+          "cached_tokens": 17349,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 47.596235417000116,
+          "total": 47.741139917000055,
+          "prompt_tokens": 5642,
+          "cached_tokens": 454,
+          "completion_tokens": 3,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 7.984021499999926,
+          "total": 8.728107249999994,
+          "prompt_tokens": 6354,
+          "cached_tokens": 5642,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 6.623073792000014,
+          "total": 7.385016375000305,
+          "prompt_tokens": 6892,
+          "cached_tokens": 6363,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 6.756444374999774,
+          "total": 7.539898624999751,
+          "prompt_tokens": 7407,
+          "cached_tokens": 6901,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 18.92587791699998,
+          "total": 21.069865041999947,
+          "prompt_tokens": 8119,
+          "cached_tokens": 7415,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 17.888647624999976,
+          "total": 20.063247000000047,
+          "prompt_tokens": 8652,
+          "cached_tokens": 8128,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 16.87215675000016,
+          "total": 18.835945541,
+          "prompt_tokens": 9165,
+          "cached_tokens": 8661,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 20.332960791999994,
+          "total": 22.20842570800005,
+          "prompt_tokens": 9878,
+          "cached_tokens": 9173,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 12.76132729100027,
+          "total": 13.886516208000103,
+          "prompt_tokens": 10410,
+          "cached_tokens": 9887,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 10.61983520800004,
+          "total": 11.539324541000042,
+          "prompt_tokens": 10922,
+          "cached_tokens": 10419,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 12.413778250000178,
+          "total": 14.189754166000057,
+          "prompt_tokens": 11522,
+          "cached_tokens": 10930,
+          "completion_tokens": 16,
+          "tool_calls": []
+        },
+        {
+          "phase": "answer",
+          "ttft": 12.305679291999695,
+          "total": 12.796940582999923,
+          "prompt_tokens": 12050,
+          "cached_tokens": 11522,
+          "completion_tokens": 5,
+          "tool_calls": []
+        }
+      ]
+    },
+    {
+      "session": 1,
+      "kind": "signature",
+      "question": "In billing/helpers.py, what is the default value of the `capacity` parameter of `seal_lease`?",
+      "expected": "8297",
+      "answer": "The default value of the `capacity` parameter of `seal_lease` is 8297.",
+      "correct": true,
+      "tool_rounds": 0,
+      "requests": [
+        {
+          "phase": "step",
+          "ttft": 7.835614625000289,
+          "total": 9.266581792000125,
+          "prompt_tokens": 906,
+          "cached_tokens": 415,
+          "completion_tokens": 16,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 12.278905957999996,
+          "total": 14.427156624999952,
+          "prompt_tokens": 1609,
+          "cached_tokens": 906,
+          "completion_tokens": 16,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 9.73310916599985,
+          "total": 10.345498374999806,
+          "prompt_tokens": 2133,
+          "cached_tokens": 1609,
+          "completion_tokens": 7,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 10.721102167000026,
+          "total": 11.537196750000021,
+          "prompt_tokens": 2640,
+          "cached_tokens": 2139,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 13.517071082999792,
+          "total": 14.671152916999745,
+          "prompt_tokens": 3349,
+          "cached_tokens": 2647,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 11.93464558300002,
+          "total": 12.967873499999769,
+          "prompt_tokens": 3884,
+          "cached_tokens": 3357,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 13.276799125000252,
+          "total": 14.51245712500031,
+          "prompt_tokens": 4394,
+          "cached_tokens": 3892,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 19.493881709000107,
+          "total": 20.766351458999907,
+          "prompt_tokens": 5100,
+          "cached_tokens": 4401,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 13.156636749999961,
+          "total": 14.4801269579998,
+          "prompt_tokens": 5630,
+          "cached_tokens": 5108,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 12.399311042000136,
+          "total": 13.522539334000157,
+          "prompt_tokens": 6141,
+          "cached_tokens": 5638,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 18.499318250000215,
+          "total": 19.8054582499999,
+          "prompt_tokens": 6846,
+          "cached_tokens": 6148,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 17.14790883400019,
+          "total": 18.628237792000164,
+          "prompt_tokens": 7377,
+          "cached_tokens": 6854,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 12.764056625000194,
+          "total": 13.754137000000355,
+          "prompt_tokens": 7887,
+          "cached_tokens": 7385,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 15.650211916999979,
+          "total": 16.80386950000002,
+          "prompt_tokens": 8593,
+          "cached_tokens": 7894,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 15.51945866699998,
+          "total": 17.414020208000238,
+          "prompt_tokens": 9124,
+          "cached_tokens": 8601,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 13.496159416999944,
+          "total": 14.536871917000099,
+          "prompt_tokens": 9634,
+          "cached_tokens": 9132,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 20.507664583000405,
+          "total": 21.682685125000262,
+          "prompt_tokens": 10339,
+          "cached_tokens": 9641,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 16.416819750000286,
+          "total": 17.610984375000044,
+          "prompt_tokens": 10870,
+          "cached_tokens": 10347,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 13.934218291999969,
+          "total": 15.207956875000036,
+          "prompt_tokens": 11381,
+          "cached_tokens": 10878,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 20.416914292,
+          "total": 21.69644841699983,
+          "prompt_tokens": 12084,
+          "cached_tokens": 11388,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 15.49216395800022,
+          "total": 16.810968540999966,
+          "prompt_tokens": 12617,
+          "cached_tokens": 12092,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 17.76806279099992,
+          "total": 19.0547462909999,
+          "prompt_tokens": 13131,
+          "cached_tokens": 12625,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 22.605585792000056,
+          "total": 23.956519958999706,
+          "prompt_tokens": 13837,
+          "cached_tokens": 13138,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 22.726825624999947,
+          "total": 24.499963207999826,
+          "prompt_tokens": 14372,
+          "cached_tokens": 13845,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 17.807865374999892,
+          "total": 19.172663249999914,
+          "prompt_tokens": 14886,
+          "cached_tokens": 14380,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 24.118661958999837,
+          "total": 25.76785779199963,
+          "prompt_tokens": 15590,
+          "cached_tokens": 14893,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 23.90020479199984,
+          "total": 27.016882500000065,
+          "prompt_tokens": 16125,
+          "cached_tokens": 15598,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 20.33499383299977,
+          "total": 22.11192820799988,
+          "prompt_tokens": 16633,
+          "cached_tokens": 16133,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 32.815182542,
+          "total": 35.083833959,
+          "prompt_tokens": 17340,
+          "cached_tokens": 16640,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 22.280767833000027,
+          "total": 24.150990790999913,
+          "prompt_tokens": 17871,
+          "cached_tokens": 17348,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 118.52213216699965,
+          "total": 119.26367729200001,
+          "prompt_tokens": 5634,
+          "cached_tokens": 454,
+          "completion_tokens": 5,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 20.704122749999897,
+          "total": 21.965510042000005,
+          "prompt_tokens": 6341,
+          "cached_tokens": 5634,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 14.899704417000066,
+          "total": 16.218775667000045,
+          "prompt_tokens": 6876,
+          "cached_tokens": 6350,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 12.959290833000068,
+          "total": 14.394325792000018,
+          "prompt_tokens": 7386,
+          "cached_tokens": 6885,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 17.76529124999979,
+          "total": 19.61805966599968,
+          "prompt_tokens": 8095,
+          "cached_tokens": 7394,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 16.36005400000022,
+          "total": 18.24271520900038,
+          "prompt_tokens": 8630,
+          "cached_tokens": 8104,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 18.09205587500037,
+          "total": 19.593646875000104,
+          "prompt_tokens": 9143,
+          "cached_tokens": 8639,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 27.075540166999872,
+          "total": 29.024286958000175,
+          "prompt_tokens": 9853,
+          "cached_tokens": 9151,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 17.943228459000238,
+          "total": 20.52501525000025,
+          "prompt_tokens": 10387,
+          "cached_tokens": 9862,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 17.902028250000058,
+          "total": 19.48869670799968,
+          "prompt_tokens": 10903,
+          "cached_tokens": 10396,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 20.001507707999735,
+          "total": 22.92961566699978,
+          "prompt_tokens": 11489,
+          "cached_tokens": 10911,
+          "completion_tokens": 16,
+          "tool_calls": []
+        },
+        {
+          "phase": "answer",
+          "ttft": 18.764825958000074,
+          "total": 22.901782291000018,
+          "prompt_tokens": 12022,
+          "cached_tokens": 11489,
+          "completion_tokens": 24,
+          "tool_calls": []
+        }
+      ]
+    },
+    {
+      "session": 2,
+      "kind": "log",
+      "question": "Which error code did the failing test in the test run report?",
+      "expected": "E2391",
+      "answer": "The failing test in the test run reported an error code of 2391.",
+      "correct": true,
+      "tool_rounds": 1,
+      "requests": [
+        {
+          "phase": "step",
+          "ttft": 12.59786533400029,
+          "total": 14.484786417000123,
+          "prompt_tokens": 995,
+          "cached_tokens": 414,
+          "completion_tokens": 16,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 9.704875291999997,
+          "total": 11.487762416999885,
+          "prompt_tokens": 1496,
+          "cached_tokens": 995,
+          "completion_tokens": 16,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 14.727069375000156,
+          "total": 15.517494208000244,
+          "prompt_tokens": 2196,
+          "cached_tokens": 1496,
+          "completion_tokens": 7,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 14.86703016599995,
+          "total": 16.22240145800015,
+          "prompt_tokens": 2721,
+          "cached_tokens": 2202,
+          "completion_tokens": 7,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 10.617447666000317,
+          "total": 12.210720791000313,
+          "prompt_tokens": 3229,
+          "cached_tokens": 2727,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 22.955107374999898,
+          "total": 24.620608666999942,
+          "prompt_tokens": 3933,
+          "cached_tokens": 3236,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 15.013610750000225,
+          "total": 16.53478216700023,
+          "prompt_tokens": 4468,
+          "cached_tokens": 3941,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 13.109311333000278,
+          "total": 14.203829167000094,
+          "prompt_tokens": 4977,
+          "cached_tokens": 4476,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 16.194481375000123,
+          "total": 17.32439179200037,
+          "prompt_tokens": 5684,
+          "cached_tokens": 4984,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 13.327603249999811,
+          "total": 14.653002958999878,
+          "prompt_tokens": 6217,
+          "cached_tokens": 5692,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 19.11006820900002,
+          "total": 20.926622083999973,
+          "prompt_tokens": 6726,
+          "cached_tokens": 6225,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 25.655662250000205,
+          "total": 27.582176333000007,
+          "prompt_tokens": 7436,
+          "cached_tokens": 6733,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 15.946895375000167,
+          "total": 17.389076708000175,
+          "prompt_tokens": 7967,
+          "cached_tokens": 7444,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 14.352222999999867,
+          "total": 15.55580429199972,
+          "prompt_tokens": 8476,
+          "cached_tokens": 7975,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 20.675079790999916,
+          "total": 21.931355458000326,
+          "prompt_tokens": 9181,
+          "cached_tokens": 8483,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 14.975828040999659,
+          "total": 16.290869624999686,
+          "prompt_tokens": 9713,
+          "cached_tokens": 9189,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 17.954672666999613,
+          "total": 19.04091904200004,
+          "prompt_tokens": 10224,
+          "cached_tokens": 9721,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 20.55846529199971,
+          "total": 21.996228209000037,
+          "prompt_tokens": 10930,
+          "cached_tokens": 10231,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 20.289125333000356,
+          "total": 21.82680445799997,
+          "prompt_tokens": 11461,
+          "cached_tokens": 10938,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 14.75420962499993,
+          "total": 16.046506791999946,
+          "prompt_tokens": 11971,
+          "cached_tokens": 11469,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 20.663725417000023,
+          "total": 21.93905183400011,
+          "prompt_tokens": 12675,
+          "cached_tokens": 11978,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 17.91927941599988,
+          "total": 19.136610166000082,
+          "prompt_tokens": 13209,
+          "cached_tokens": 12683,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 14.428950458000145,
+          "total": 15.551223458000095,
+          "prompt_tokens": 13721,
+          "cached_tokens": 13217,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 19.947411209000165,
+          "total": 21.605061166999803,
+          "prompt_tokens": 14429,
+          "cached_tokens": 13728,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 17.995658374999948,
+          "total": 19.26262124999994,
+          "prompt_tokens": 14964,
+          "cached_tokens": 14437,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 16.02454729100009,
+          "total": 17.706532540999888,
+          "prompt_tokens": 15478,
+          "cached_tokens": 14972,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 23.657690625000214,
+          "total": 25.075407457999972,
+          "prompt_tokens": 16183,
+          "cached_tokens": 15485,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 17.49677933399971,
+          "total": 18.88604295899995,
+          "prompt_tokens": 16713,
+          "cached_tokens": 16191,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 17.594716583000263,
+          "total": 18.828827000000274,
+          "prompt_tokens": 17229,
+          "cached_tokens": 16721,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 22.521621041999424,
+          "total": 23.971109041999625,
+          "prompt_tokens": 17940,
+          "cached_tokens": 17236,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 99.88714591600001,
+          "total": 100.96552774999964,
+          "prompt_tokens": 5835,
+          "cached_tokens": 453,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 10.949526041999889,
+          "total": 12.009619916999327,
+          "prompt_tokens": 6344,
+          "cached_tokens": 5843,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 15.722147165999559,
+          "total": 17.492037750000236,
+          "prompt_tokens": 7054,
+          "cached_tokens": 6352,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 15.328925875000095,
+          "total": 16.631274041000324,
+          "prompt_tokens": 7591,
+          "cached_tokens": 7063,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 11.418483207999998,
+          "total": 12.858369415999732,
+          "prompt_tokens": 8103,
+          "cached_tokens": 7600,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 17.205185832999632,
+          "total": 18.48865058299998,
+          "prompt_tokens": 8813,
+          "cached_tokens": 8111,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 14.720519458000126,
+          "total": 16.370659166999758,
+          "prompt_tokens": 9347,
+          "cached_tokens": 8822,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 14.542270334000023,
+          "total": 15.744704042000194,
+          "prompt_tokens": 9860,
+          "cached_tokens": 9356,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 20.18632441599948,
+          "total": 21.52849362500001,
+          "prompt_tokens": 10567,
+          "cached_tokens": 9868,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 21.538611791999756,
+          "total": 23.13528554200002,
+          "prompt_tokens": 11101,
+          "cached_tokens": 10576,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 15.610758374999932,
+          "total": 16.928644124999664,
+          "prompt_tokens": 11614,
+          "cached_tokens": 11110,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "answer",
+          "ttft": 2.3853465410002173,
+          "total": 6.236061958000391,
+          "prompt_tokens": 11645,
+          "cached_tokens": 11622,
+          "completion_tokens": 28,
+          "tool_calls": [
+            "run_command"
+          ]
+        },
+        {
+          "phase": "answer",
+          "ttft": 19.051450333000503,
+          "total": 22.74329170800047,
+          "prompt_tokens": 12223,
+          "cached_tokens": 11672,
+          "completion_tokens": 19,
+          "tool_calls": []
+        }
+      ]
+    },
+    {
+      "session": 3,
+      "kind": "body",
+      "question": "In search/helpers.py, what value does the function `probe_cursor` assign to `budget`?",
+      "expected": "4141",
+      "answer": "4141",
+      "correct": true,
+      "tool_rounds": 0,
+      "requests": [
+        {
+          "phase": "step",
+          "ttft": 9.765638834000129,
+          "total": 11.404378459000327,
+          "prompt_tokens": 910,
+          "cached_tokens": 414,
+          "completion_tokens": 16,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 15.118329834000178,
+          "total": 17.444194833999973,
+          "prompt_tokens": 1609,
+          "cached_tokens": 910,
+          "completion_tokens": 16,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 10.8372510829995,
+          "total": 11.416980707999755,
+          "prompt_tokens": 2131,
+          "cached_tokens": 1609,
+          "completion_tokens": 6,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 10.265119459000744,
+          "total": 11.181759417000649,
+          "prompt_tokens": 2641,
+          "cached_tokens": 2136,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 12.91307154199967,
+          "total": 13.749466416999894,
+          "prompt_tokens": 3344,
+          "cached_tokens": 2648,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 11.403114249999817,
+          "total": 12.218269500000133,
+          "prompt_tokens": 3872,
+          "cached_tokens": 3351,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 11.365531707999253,
+          "total": 12.206568582999353,
+          "prompt_tokens": 4380,
+          "cached_tokens": 3879,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 14.927170292000483,
+          "total": 15.813310499999716,
+          "prompt_tokens": 5089,
+          "cached_tokens": 4387,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 11.238664207999136,
+          "total": 12.108359624999139,
+          "prompt_tokens": 5617,
+          "cached_tokens": 5096,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 11.386352749999787,
+          "total": 12.840136750000056,
+          "prompt_tokens": 6125,
+          "cached_tokens": 5624,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 14.962669624999762,
+          "total": 15.91354358299941,
+          "prompt_tokens": 6829,
+          "cached_tokens": 6132,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 11.233683917000235,
+          "total": 12.103318542000125,
+          "prompt_tokens": 7358,
+          "cached_tokens": 6836,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 13.12192929199955,
+          "total": 14.407115291999617,
+          "prompt_tokens": 7869,
+          "cached_tokens": 7365,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 15.983065583000098,
+          "total": 17.46235075000004,
+          "prompt_tokens": 8573,
+          "cached_tokens": 7876,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 13.238774292000016,
+          "total": 14.269095625000773,
+          "prompt_tokens": 9106,
+          "cached_tokens": 8580,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 16.30392533400027,
+          "total": 17.991937959000097,
+          "prompt_tokens": 9618,
+          "cached_tokens": 9113,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 17.208969958000125,
+          "total": 18.237072208000427,
+          "prompt_tokens": 10324,
+          "cached_tokens": 9625,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 13.510762791999696,
+          "total": 14.529603916999804,
+          "prompt_tokens": 10853,
+          "cached_tokens": 10331,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 13.618002374999378,
+          "total": 14.713219166999806,
+          "prompt_tokens": 11362,
+          "cached_tokens": 10860,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 17.36272666700006,
+          "total": 18.55219254199983,
+          "prompt_tokens": 12066,
+          "cached_tokens": 11369,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 21.41164870800003,
+          "total": 23.25438020799993,
+          "prompt_tokens": 12598,
+          "cached_tokens": 12073,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 16.06968583300022,
+          "total": 17.224792416999662,
+          "prompt_tokens": 13104,
+          "cached_tokens": 12605,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 21.025335541999993,
+          "total": 22.473093000000517,
+          "prompt_tokens": 13806,
+          "cached_tokens": 13111,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 15.768104832999597,
+          "total": 16.867434291999416,
+          "prompt_tokens": 14338,
+          "cached_tokens": 13813,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 17.946486709000055,
+          "total": 19.338006209000014,
+          "prompt_tokens": 14848,
+          "cached_tokens": 14345,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 21.873845458000687,
+          "total": 23.108502500000213,
+          "prompt_tokens": 15552,
+          "cached_tokens": 14855,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 17.836274125000273,
+          "total": 19.648615000000063,
+          "prompt_tokens": 16081,
+          "cached_tokens": 15559,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 18.071646375000455,
+          "total": 19.738959917000102,
+          "prompt_tokens": 16586,
+          "cached_tokens": 16088,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 24.436981124999875,
+          "total": 25.683565624999574,
+          "prompt_tokens": 17289,
+          "cached_tokens": 16593,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 17.138880958999835,
+          "total": 18.53242941699955,
+          "prompt_tokens": 17817,
+          "cached_tokens": 17296,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 100.88602824999998,
+          "total": 101.25175408300038,
+          "prompt_tokens": 5573,
+          "cached_tokens": 454,
+          "completion_tokens": 3,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 15.949190291999912,
+          "total": 17.014538207999976,
+          "prompt_tokens": 6283,
+          "cached_tokens": 5573,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 12.470029999999497,
+          "total": 13.553186666999864,
+          "prompt_tokens": 6816,
+          "cached_tokens": 6291,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 10.969358250000369,
+          "total": 12.053133000000344,
+          "prompt_tokens": 7328,
+          "cached_tokens": 6824,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 16.283323292000205,
+          "total": 17.397745624999516,
+          "prompt_tokens": 8035,
+          "cached_tokens": 7336,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 14.348632500000349,
+          "total": 15.69045108299997,
+          "prompt_tokens": 8566,
+          "cached_tokens": 8043,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 13.973193584,
+          "total": 15.743871542000306,
+          "prompt_tokens": 9075,
+          "cached_tokens": 8574,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 16.928360124999926,
+          "total": 18.167562458999782,
+          "prompt_tokens": 9782,
+          "cached_tokens": 9083,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 14.352256584000315,
+          "total": 15.476954959000068,
+          "prompt_tokens": 10315,
+          "cached_tokens": 9790,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 18.03342941700066,
+          "total": 19.88183025000035,
+          "prompt_tokens": 10829,
+          "cached_tokens": 10323,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 17.42739554199943,
+          "total": 19.62534883399985,
+          "prompt_tokens": 11428,
+          "cached_tokens": 10837,
+          "completion_tokens": 15,
+          "tool_calls": []
+        },
+        {
+          "phase": "answer",
+          "ttft": 15.720959041999777,
+          "total": 16.31180966700049,
+          "prompt_tokens": 11961,
+          "cached_tokens": 11428,
+          "completion_tokens": 5,
+          "tool_calls": []
+        }
+      ]
+    },
+    {
+      "session": 4,
+      "kind": "signature",
+      "question": "In payments/helpers.py, what is the default value of the `attempts` parameter of `resolve_segment`?",
+      "expected": "6528",
+      "answer": "The default value of the `attempts` parameter of `resolve_segment` is 6528.",
+      "correct": true,
+      "tool_rounds": 0,
+      "requests": [
+        {
+          "phase": "step",
+          "ttft": 9.51597458300057,
+          "total": 11.613920750000034,
+          "prompt_tokens": 906,
+          "cached_tokens": 415,
+          "completion_tokens": 16,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 12.505933292000009,
+          "total": 14.262007584000457,
+          "prompt_tokens": 1605,
+          "cached_tokens": 906,
+          "completion_tokens": 16,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 11.979776916999981,
+          "total": 13.361816167000143,
+          "prompt_tokens": 2130,
+          "cached_tokens": 1605,
+          "completion_tokens": 7,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 11.094779541999742,
+          "total": 12.085123625000051,
+          "prompt_tokens": 2635,
+          "cached_tokens": 2136,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 13.313146041999971,
+          "total": 14.450095375000274,
+          "prompt_tokens": 3340,
+          "cached_tokens": 2642,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 11.272681832999297,
+          "total": 12.597852124999918,
+          "prompt_tokens": 3874,
+          "cached_tokens": 3348,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 12.412285667000106,
+          "total": 13.306185999999798,
+          "prompt_tokens": 4382,
+          "cached_tokens": 3882,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 15.815635666999697,
+          "total": 16.929636291999486,
+          "prompt_tokens": 5090,
+          "cached_tokens": 4389,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 12.37370062500031,
+          "total": 13.494042250000348,
+          "prompt_tokens": 5620,
+          "cached_tokens": 5098,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 14.396093042000757,
+          "total": 15.717256459000055,
+          "prompt_tokens": 6133,
+          "cached_tokens": 5628,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 18.323436500000753,
+          "total": 19.40753562500049,
+          "prompt_tokens": 6840,
+          "cached_tokens": 6140,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 12.958076375000019,
+          "total": 14.262513917000433,
+          "prompt_tokens": 7370,
+          "cached_tokens": 6848,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 12.00758608399974,
+          "total": 12.979570417000104,
+          "prompt_tokens": 7879,
+          "cached_tokens": 7378,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 21.4433457920004,
+          "total": 23.29391866700007,
+          "prompt_tokens": 8586,
+          "cached_tokens": 7886,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 15.940488166999785,
+          "total": 16.433035874999405,
+          "prompt_tokens": 9115,
+          "cached_tokens": 8594,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 9.875666166999508,
+          "total": 10.65263983299974,
+          "prompt_tokens": 9622,
+          "cached_tokens": 9123,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 13.341463958000531,
+          "total": 14.726806542000304,
+          "prompt_tokens": 10331,
+          "cached_tokens": 9629,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 13.98708491600064,
+          "total": 15.07265012500011,
+          "prompt_tokens": 10863,
+          "cached_tokens": 10339,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 11.400264915999287,
+          "total": 12.252869082999496,
+          "prompt_tokens": 11377,
+          "cached_tokens": 10871,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 14.832477709000159,
+          "total": 15.9906466249995,
+          "prompt_tokens": 12087,
+          "cached_tokens": 11384,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 13.113527458000135,
+          "total": 14.201139000000694,
+          "prompt_tokens": 12619,
+          "cached_tokens": 12095,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 13.092845916999977,
+          "total": 14.188179708000462,
+          "prompt_tokens": 13131,
+          "cached_tokens": 12627,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 24.63026395899942,
+          "total": 26.05323162500008,
+          "prompt_tokens": 13839,
+          "cached_tokens": 13138,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 17.175207334000334,
+          "total": 18.903818624999985,
+          "prompt_tokens": 14370,
+          "cached_tokens": 13847,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 7.7150612499999625,
+          "total": 8.198918749999393,
+          "prompt_tokens": 14883,
+          "cached_tokens": 14378,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 7.595059959000537,
+          "total": 8.944419084000401,
+          "prompt_tokens": 15590,
+          "cached_tokens": 14890,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 14.25486699999965,
+          "total": 15.636482500000056,
+          "prompt_tokens": 16121,
+          "cached_tokens": 15598,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 15.360648333000427,
+          "total": 16.603528958000425,
+          "prompt_tokens": 16631,
+          "cached_tokens": 16129,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 21.874199290999968,
+          "total": 23.426512457999706,
+          "prompt_tokens": 17337,
+          "cached_tokens": 16638,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 20.452986166999835,
+          "total": 22.094728041999588,
+          "prompt_tokens": 17868,
+          "cached_tokens": 17345,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 73.09390454200002,
+          "total": 73.77265033399999,
+          "prompt_tokens": 5627,
+          "cached_tokens": 454,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 9.017356041999847,
+          "total": 9.833529333000115,
+          "prompt_tokens": 6336,
+          "cached_tokens": 5635,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 9.481668375000481,
+          "total": 10.361112000000503,
+          "prompt_tokens": 6870,
+          "cached_tokens": 6345,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 7.815009291999559,
+          "total": 8.663832499999444,
+          "prompt_tokens": 7382,
+          "cached_tokens": 6879,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 11.95999354200012,
+          "total": 13.046310083999742,
+          "prompt_tokens": 8090,
+          "cached_tokens": 7390,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 11.103704875000403,
+          "total": 12.266024458000174,
+          "prompt_tokens": 8623,
+          "cached_tokens": 8099,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 13.771274957999594,
+          "total": 15.07190779099983,
+          "prompt_tokens": 9137,
+          "cached_tokens": 8632,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 20.341873374999523,
+          "total": 21.97200566599986,
+          "prompt_tokens": 9847,
+          "cached_tokens": 9145,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 21.270690332999948,
+          "total": 22.93459583299955,
+          "prompt_tokens": 10380,
+          "cached_tokens": 9856,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 15.093461791999289,
+          "total": 16.34472754199942,
+          "prompt_tokens": 10893,
+          "cached_tokens": 10389,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 22.163206417000765,
+          "total": 24.47301004200017,
+          "prompt_tokens": 11488,
+          "cached_tokens": 10901,
+          "completion_tokens": 14,
+          "tool_calls": []
+        },
+        {
+          "phase": "answer",
+          "ttft": 15.360074166999766,
+          "total": 18.85200799999984,
+          "prompt_tokens": 12020,
+          "cached_tokens": 11488,
+          "completion_tokens": 23,
+          "tool_calls": []
+        }
+      ]
+    },
+    {
+      "session": 5,
+      "kind": "log",
+      "question": "Which error code did the failing test in the test run report?",
+      "expected": "E8765",
+      "answer": "The failing test in the test run reported an error code of 200. However, the actual error code from the test output is E8765.",
+      "correct": true,
+      "tool_rounds": 1,
+      "requests": [
+        {
+          "phase": "step",
+          "ttft": 11.28152874999978,
+          "total": 12.538749915999688,
+          "prompt_tokens": 1053,
+          "cached_tokens": 414,
+          "completion_tokens": 14,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 10.120676249999633,
+          "total": 12.314036665999993,
+          "prompt_tokens": 1557,
+          "cached_tokens": 1053,
+          "completion_tokens": 16,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 14.98600287500085,
+          "total": 15.881523833000756,
+          "prompt_tokens": 2259,
+          "cached_tokens": 1557,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 11.715554499999598,
+          "total": 13.456212791000326,
+          "prompt_tokens": 2795,
+          "cached_tokens": 2266,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 10.477411166999445,
+          "total": 11.455649874999835,
+          "prompt_tokens": 3309,
+          "cached_tokens": 2802,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 12.989150833000167,
+          "total": 14.038988666000478,
+          "prompt_tokens": 4021,
+          "cached_tokens": 3316,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 12.931679209000322,
+          "total": 14.355117125000106,
+          "prompt_tokens": 4557,
+          "cached_tokens": 4030,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 11.679332959000021,
+          "total": 12.568781709000177,
+          "prompt_tokens": 5074,
+          "cached_tokens": 4566,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 14.152491499999996,
+          "total": 15.398730249999971,
+          "prompt_tokens": 5784,
+          "cached_tokens": 5081,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 12.148538374999589,
+          "total": 13.293114249999235,
+          "prompt_tokens": 6320,
+          "cached_tokens": 5793,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 13.295783333000145,
+          "total": 14.302862374999677,
+          "prompt_tokens": 6835,
+          "cached_tokens": 6329,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 17.156606083000042,
+          "total": 18.411554874999638,
+          "prompt_tokens": 7545,
+          "cached_tokens": 6842,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 13.372533291999389,
+          "total": 14.745772708999539,
+          "prompt_tokens": 8082,
+          "cached_tokens": 7554,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 12.584965582999757,
+          "total": 13.597607832999529,
+          "prompt_tokens": 8600,
+          "cached_tokens": 8091,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 16.25901108400012,
+          "total": 17.59034179199989,
+          "prompt_tokens": 9311,
+          "cached_tokens": 8607,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 19.938059332999728,
+          "total": 21.42543391700019,
+          "prompt_tokens": 9848,
+          "cached_tokens": 9320,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 13.991678917000172,
+          "total": 15.063088457999584,
+          "prompt_tokens": 10360,
+          "cached_tokens": 9857,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 21.099624415999642,
+          "total": 22.50615837499936,
+          "prompt_tokens": 11071,
+          "cached_tokens": 10367,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 16.81984570900022,
+          "total": 18.24867204200018,
+          "prompt_tokens": 11609,
+          "cached_tokens": 11080,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 15.519892125000297,
+          "total": 17.289320625000073,
+          "prompt_tokens": 12128,
+          "cached_tokens": 11618,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 20.503688709000016,
+          "total": 22.882658999999876,
+          "prompt_tokens": 12837,
+          "cached_tokens": 12135,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 19.595556666000448,
+          "total": 22.23946429100033,
+          "prompt_tokens": 13375,
+          "cached_tokens": 12846,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 22.69629308399999,
+          "total": 24.460410749999937,
+          "prompt_tokens": 13886,
+          "cached_tokens": 13384,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 28.543188167000153,
+          "total": 30.338083833000383,
+          "prompt_tokens": 14598,
+          "cached_tokens": 13893,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 20.581548208999266,
+          "total": 22.170716333999735,
+          "prompt_tokens": 15134,
+          "cached_tokens": 14607,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 20.82750437499999,
+          "total": 22.255661874999532,
+          "prompt_tokens": 15645,
+          "cached_tokens": 15143,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 25.353737124999498,
+          "total": 27.265819583999473,
+          "prompt_tokens": 16356,
+          "cached_tokens": 15652,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 24.23848516599992,
+          "total": 26.336601832999804,
+          "prompt_tokens": 16891,
+          "cached_tokens": 16365,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 26.82031241599998,
+          "total": 28.930633666000176,
+          "prompt_tokens": 17400,
+          "cached_tokens": 16900,
+          "completion_tokens": 8,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 27.951051500000176,
+          "total": 29.86892050000006,
+          "prompt_tokens": 18111,
+          "cached_tokens": 17407,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 110.40128837499924,
+          "total": 111.69593850000001,
+          "prompt_tokens": 5865,
+          "cached_tokens": 453,
+          "completion_tokens": 10,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 11.816294124999331,
+          "total": 12.901683000000048,
+          "prompt_tokens": 6376,
+          "cached_tokens": 5874,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 20.237435666999772,
+          "total": 21.607838332999563,
+          "prompt_tokens": 7089,
+          "cached_tokens": 6384,
+          "completion_tokens": 11,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 14.445853416000318,
+          "total": 15.775473624999904,
+          "prompt_tokens": 7631,
+          "cached_tokens": 7099,
+          "completion_tokens": 11,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 13.915071416000501,
+          "total": 15.872948375000306,
+          "prompt_tokens": 8147,
+          "cached_tokens": 7641,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 19.19470958400052,
+          "total": 21.176474917000633,
+          "prompt_tokens": 8856,
+          "cached_tokens": 8155,
+          "completion_tokens": 11,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 13.919818458000009,
+          "total": 15.364163666999957,
+          "prompt_tokens": 9399,
+          "cached_tokens": 8866,
+          "completion_tokens": 11,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 13.79480975000024,
+          "total": 15.001035874999616,
+          "prompt_tokens": 9917,
+          "cached_tokens": 9409,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 20.802513417000227,
+          "total": 22.42539074999968,
+          "prompt_tokens": 10627,
+          "cached_tokens": 9925,
+          "completion_tokens": 11,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 20.300006292000035,
+          "total": 21.7993227500001,
+          "prompt_tokens": 11168,
+          "cached_tokens": 10637,
+          "completion_tokens": 11,
+          "tool_calls": []
+        },
+        {
+          "phase": "step",
+          "ttft": 14.483630333999827,
+          "total": 15.756202999999914,
+          "prompt_tokens": 11683,
+          "cached_tokens": 11178,
+          "completion_tokens": 9,
+          "tool_calls": []
+        },
+        {
+          "phase": "answer",
+          "ttft": 2.363501124999857,
+          "total": 10.187749125000664,
+          "prompt_tokens": 11714,
+          "cached_tokens": 11691,
+          "completion_tokens": 35,
+          "tool_calls": [
+            "run_command"
+          ]
+        },
+        {
+          "phase": "answer",
+          "ttft": 20.43038883400004,
+          "total": 26.180580750000445,
+          "prompt_tokens": 12357,
+          "cached_tokens": 11748,
+          "completion_tokens": 35,
+          "tool_calls": []
+        }
+      ]
+    }
+  ]
+}
