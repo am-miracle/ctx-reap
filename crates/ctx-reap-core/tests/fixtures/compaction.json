@@ -1,0 +1,210 @@
+{
+  "valid": [
+    {
+      "name": "chat compacts old exchange at UTF-8 byte threshold",
+      "request": {
+        "protocol": "chat_completions",
+        "items": [
+          {"role":"user","content":"Read the file","metadata":{"exact_integer":9007199254740993}},
+          {"role":"assistant","tool_calls":[{"id":"old"}]},
+          {"role":"tool","tool_call_id":"old","content":"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"},
+          {"role":"assistant","content":"Done"},
+          {"role":"assistant","tool_calls":[{"id":"recent"}]},
+          {"role":"tool","tool_call_id":"recent","content":"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"},
+          {"role":"assistant","content":"Done"},
+          {"role":"assistant","tool_calls":[{"id":"pending"}]},
+          {"role":"tool","tool_call_id":"pending","content":"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"}
+        ],
+        "min_output_bytes": 120,
+        "retain_recent_exchanges": 1
+      },
+      "expected": {
+        "items": [
+          {"role":"user","content":"Read the file","metadata":{"exact_integer":9007199254740993}},
+          {"role":"assistant","tool_calls":[{"id":"old"}]},
+          {"role":"tool","tool_call_id":"old","content":"[ctx-reap: 120 bytes of completed tool output omitted. Repeat the tool call if you need it.]"},
+          {"role":"assistant","content":"Done"},
+          {"role":"assistant","tool_calls":[{"id":"recent"}]},
+          {"role":"tool","tool_call_id":"recent","content":"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"},
+          {"role":"assistant","content":"Done"},
+          {"role":"assistant","tool_calls":[{"id":"pending"}]},
+          {"role":"tool","tool_call_id":"pending","content":"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"}
+        ],
+        "receipts": 1,
+        "omitted_bytes": 28
+      }
+    },
+    {
+      "name": "chat keeps output below byte threshold",
+      "request": {
+        "protocol": "chat_completions",
+        "items": [
+          {"role":"user","content":"Read the file","metadata":{"exact_integer":9007199254740993}},
+          {"role":"assistant","tool_calls":[{"id":"old"}]},
+          {"role":"tool","tool_call_id":"old","content":"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"},
+          {"role":"assistant","content":"Done"},
+          {"role":"assistant","tool_calls":[{"id":"recent"}]},
+          {"role":"tool","tool_call_id":"recent","content":"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"},
+          {"role":"assistant","content":"Done"},
+          {"role":"assistant","tool_calls":[{"id":"pending"}]},
+          {"role":"tool","tool_call_id":"pending","content":"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"}
+        ],
+        "min_output_bytes": 121,
+        "retain_recent_exchanges": 1
+      },
+      "expected": {
+        "items": [
+          {"role":"user","content":"Read the file","metadata":{"exact_integer":9007199254740993}},
+          {"role":"assistant","tool_calls":[{"id":"old"}]},
+          {"role":"tool","tool_call_id":"old","content":"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"},
+          {"role":"assistant","content":"Done"},
+          {"role":"assistant","tool_calls":[{"id":"recent"}]},
+          {"role":"tool","tool_call_id":"recent","content":"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"},
+          {"role":"assistant","content":"Done"},
+          {"role":"assistant","tool_calls":[{"id":"pending"}]},
+          {"role":"tool","tool_call_id":"pending","content":"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"}
+        ],
+        "receipts": 0,
+        "omitted_bytes": 0
+      }
+    },
+    {
+      "name": "chat keeps incomplete parallel exchange",
+      "request": {
+        "protocol": "chat_completions",
+        "items": [
+          {"role":"assistant","tool_calls":[{"id":"one"},{"id":"two"}]},
+          {"role":"tool","tool_call_id":"one","content":"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"},
+          {"role":"assistant","content":"Done"}
+        ],
+        "min_output_bytes": 1,
+        "retain_recent_exchanges": 0
+      },
+      "expected": {
+        "items": [
+          {"role":"assistant","tool_calls":[{"id":"one"},{"id":"two"}]},
+          {"role":"tool","tool_call_id":"one","content":"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"},
+          {"role":"assistant","content":"Done"}
+        ],
+        "receipts": 0,
+        "omitted_bytes": 0
+      }
+    },
+    {
+      "name": "responses compacts parallel tool results and keeps pending output",
+      "request": {
+        "protocol": "responses",
+        "items": [
+          {"type":"function_call","call_id":"read"},
+          {"type":"reasoning","summary":[]},
+          {"type":"custom_tool_call","call_id":"edit"},
+          {"type":"function_call_output","call_id":"read","output":"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"},
+          {"type":"custom_tool_call_output","call_id":"edit","output":"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"},
+          {"type":"message","role":"assistant","content":[{"type":"output_text","text":"Done"}]},
+          {"type":"function_call","call_id":"pending"},
+          {"type":"function_call_output","call_id":"pending","output":"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"}
+        ],
+        "min_output_bytes": 120,
+        "retain_recent_exchanges": 0
+      },
+      "expected": {
+        "items": [
+          {"type":"function_call","call_id":"read"},
+          {"type":"reasoning","summary":[]},
+          {"type":"custom_tool_call","call_id":"edit"},
+          {"type":"function_call_output","call_id":"read","output":"[ctx-reap: 120 bytes of completed tool output omitted. Repeat the tool call if you need it.]"},
+          {"type":"custom_tool_call_output","call_id":"edit","output":"[ctx-reap: 120 bytes of completed tool output omitted. Repeat the tool call if you need it.]"},
+          {"type":"message","role":"assistant","content":[{"type":"output_text","text":"Done"}]},
+          {"type":"function_call","call_id":"pending"},
+          {"type":"function_call_output","call_id":"pending","output":"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"}
+        ],
+        "receipts": 2,
+        "omitted_bytes": 56
+      }
+    },
+    {
+      "name": "responses does not compact receipts again",
+      "request": {
+        "protocol": "responses",
+        "items": [
+          {"type":"function_call","call_id":"read"},
+          {"type":"reasoning","summary":[]},
+          {"type":"custom_tool_call","call_id":"edit"},
+          {"type":"function_call_output","call_id":"read","output":"[ctx-reap: 120 bytes of completed tool output omitted. Repeat the tool call if you need it.]"},
+          {"type":"custom_tool_call_output","call_id":"edit","output":"[ctx-reap: 120 bytes of completed tool output omitted. Repeat the tool call if you need it.]"},
+          {"type":"message","role":"assistant","content":[{"type":"output_text","text":"Done"}]},
+          {"type":"function_call","call_id":"pending"},
+          {"type":"function_call_output","call_id":"pending","output":"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"}
+        ],
+        "min_output_bytes": 1,
+        "retain_recent_exchanges": 0
+      },
+      "expected": {
+        "items": [
+          {"type":"function_call","call_id":"read"},
+          {"type":"reasoning","summary":[]},
+          {"type":"custom_tool_call","call_id":"edit"},
+          {"type":"function_call_output","call_id":"read","output":"[ctx-reap: 120 bytes of completed tool output omitted. Repeat the tool call if you need it.]"},
+          {"type":"custom_tool_call_output","call_id":"edit","output":"[ctx-reap: 120 bytes of completed tool output omitted. Repeat the tool call if you need it.]"},
+          {"type":"message","role":"assistant","content":[{"type":"output_text","text":"Done"}]},
+          {"type":"function_call","call_id":"pending"},
+          {"type":"function_call_output","call_id":"pending","output":"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"}
+        ],
+        "receipts": 0,
+        "omitted_bytes": 0
+      }
+    },
+    {
+      "name": "chat keeps output when a receipt would be longer",
+      "request": {
+        "protocol": "chat_completions",
+        "items": [
+          {"role":"assistant","tool_calls":[{"id":"read"}]},
+          {"role":"tool","tool_call_id":"read","content":"short output"},
+          {"role":"assistant","content":"Done"}
+        ],
+        "min_output_bytes": 0,
+        "retain_recent_exchanges": 0
+      },
+      "expected": {
+        "items": [
+          {"role":"assistant","tool_calls":[{"id":"read"}]},
+          {"role":"tool","tool_call_id":"read","content":"short output"},
+          {"role":"assistant","content":"Done"}
+        ],
+        "receipts": 0,
+        "omitted_bytes": 0
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "invalid JSON",
+      "request": "{"
+    },
+    {
+      "name": "unknown protocol",
+      "request": "{\"protocol\":\"other\",\"items\":[],\"min_output_bytes\":0,\"retain_recent_exchanges\":0}"
+    },
+    {
+      "name": "history is not an array",
+      "request": "{\"protocol\":\"responses\",\"items\":{},\"min_output_bytes\":0,\"retain_recent_exchanges\":0}"
+    },
+    {
+      "name": "negative byte limit",
+      "request": "{\"protocol\":\"responses\",\"items\":[],\"min_output_bytes\":-1,\"retain_recent_exchanges\":0}"
+    },
+    {
+      "name": "minimum byte limit is required",
+      "request": "{\"protocol\":\"responses\",\"items\":[],\"retain_recent_exchanges\":0}"
+    },
+    {
+      "name": "retained exchange limit is required",
+      "request": "{\"protocol\":\"responses\",\"items\":[],\"min_output_bytes\":0}"
+    },
+    {
+      "name": "unknown request field",
+      "request": "{\"protocol\":\"responses\",\"items\":[],\"min_output_bytes\":0,\"retain_recent_exchanges\":0,\"archive\":true}"
+    }
+  ]
+}

@@ -1,8 +1,11 @@
 //! compacts tool results in chat and responses histories
 
+mod binding;
 pub mod outline;
 pub mod projection;
 pub mod recall;
+
+pub use binding::compact_json;
 
 use std::collections::{HashMap, HashSet};
 
@@ -31,7 +34,8 @@ enum Item<'a> {
     Other,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Protocol {
     ChatCompletions,
     Responses,

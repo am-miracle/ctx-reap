@@ -57,10 +57,31 @@ The edited message is stored like a recall turn, so later requests repeat it byt
 | [crates/ctx-reap-proxy](crates/ctx-reap-proxy) | Axum server, configuration, and streaming HTTP forwarding |
 | [crates/ctx-reap-summarizer](crates/ctx-reap-summarizer) | Reserved crate for summarization backends |
 | [crates/ctx-reap-store](crates/ctx-reap-store) | Owner key, SQLite projection store and output archive |
-| [bindings/python](bindings/python) | Reserved for PyO3 bindings |
-| [bindings/node](bindings/node) | Reserved for napi-rs bindings |
+| [bindings/python](bindings/python) | PyO3 bindings for closed-exchange compaction |
+| [bindings/node](bindings/node) | napi-rs bindings for closed-exchange compaction |
 | [benchmarks](benchmarks) | Benchmark scope and measurement criteria |
 | [examples](examples) | OpenAI SDK example |
+
+## Native bindings
+
+The v0.1 Python and Node.js bindings expose stateless closed-exchange compaction. The proxy provides epoch state, archiving, and recall.
+
+Call `compact(request_json)` with a JSON object encoded as text. All four fields are required.
+
+| Field | Meaning |
+| --- | --- |
+| `protocol` | `chat_completions` or `responses` |
+| `items` | The Chat Completions `messages` array or the Responses `input` array |
+| `min_output_bytes` | Minimum UTF-8 byte length for a string tool output to be eligible. Use a nonnegative integer. |
+| `retain_recent_exchanges` | Number of most recent completed tool exchanges whose outputs stay intact. Use a nonnegative integer. |
+
+An exchange completes when every declared tool call has a matching result and the assistant follows with a text answer. Eligible outputs are replaced only when the receipt is shorter than the original string. The return value is JSON text with the history in `items`, the number of replaced outputs in `receipts`, and the total UTF-8 bytes saved after subtracting receipt lengths in `omitted_bytes`. Pass JSON text directly to preserve integers outside JavaScript's safe integer range.
+
+Invalid JSON or request fields raise `ValueError` in Python and an exception in Node.js. Exception messages may change between releases.
+
+Before publishing, install the [Python wheel](bindings/python) and [Node.js tarball](bindings/node) built for the release platform. Run `python bindings/check.py --node-package /path/to/node_modules/ctx-reap` with the wheel's Python interpreter. The checker runs the same fixtures through Rust and both installed packages.
+
+## Rust tests
 
 ```sh
 cargo test --workspace
