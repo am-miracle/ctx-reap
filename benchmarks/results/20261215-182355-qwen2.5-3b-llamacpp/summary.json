@@ -1,0 +1,72 @@
+{
+  "settings": {
+    "upstream": "http://127.0.0.1:8081/v1",
+    "model": "qwen2.5-3b-llamacpp",
+    "api_key_env": "OPENAI_API_KEY",
+    "sessions": 6,
+    "repeats": 1,
+    "seed": 0,
+    "reads": 40,
+    "high_watermark": 14000,
+    "low_watermark": 5600,
+    "min_reduction": 2000,
+    "cached_cost": 2,
+    "payback": 20,
+    "warm_advances": false,
+    "tool_seconds": 0,
+    "min_output_bytes": 1024,
+    "arms": [
+      "on"
+    ],
+    "recall": false,
+    "restore_sources": true,
+    "restore_tokens": 2000,
+    "price_input": 0.4,
+    "price_cached": 0.1,
+    "price_output": 1.6,
+    "step_tokens": 16,
+    "answer_tokens": 64,
+    "max_tool_rounds": 3,
+    "timeout": 900.0,
+    "binary": null,
+    "out": "/Users/andreas/ctx-reap/benchmarks/results"
+  },
+  "host": {
+    "platform": "macOS-26.5.2-arm64-arm-64bit",
+    "machine": "arm64",
+    "python": "3.9.6"
+  },
+  "commit": "dd8b35a",
+  "binary_bytes": 12708048,
+  "binary_stripped_bytes": 12708088,
+  "arms": {
+    "on": {
+      "sessions": 6,
+      "requests": 252,
+      "input_tokens": 2265822,
+      "input_tokens_max": 18158,
+      "cached_tokens": 2096872,
+      "uncached_tokens": 168950,
+      "completion_tokens": 2454,
+      "cache_hit_ratio": 0.9254354490335075,
+      "ttft_p50_ms": 11903.9,
+      "ttft_p95_ms": 22881.7,
+      "ttft_p99_ms": 56982.5,
+      "ttft_sum_s": 3118.5,
+      "accuracy": 0.6666666666666666,
+      "accuracy_by_kind": {
+        "body": 1.0,
+        "signature": 1.0,
+        "log": 0.0
+      },
+      "tool_rounds": 0,
+      "advances": 6,
+      "warmups": 0,
+      "warmup_prompt_tokens": 0,
+      "warmup_cached_tokens": 0,
+      "restorations": 4,
+      "cost_usd": 0.28119360000000004,
+      "recalls": {}
+    }
+  }
+}

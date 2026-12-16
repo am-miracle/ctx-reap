@@ -1,5 +1,18 @@
 use serde_json::Value;
 
+/// the prompt tokens a usage object reports under Chat Completions or Responses names
+pub fn prompt_tokens(usage: &Value) -> Option<u64> {
+    usage["prompt_tokens"]
+        .as_u64()
+        .or_else(|| usage["input_tokens"].as_u64())
+}
+
+pub fn cached_tokens(usage: &Value) -> Option<u64> {
+    usage["prompt_tokens_details"]["cached_tokens"]
+        .as_u64()
+        .or_else(|| usage["input_tokens_details"]["cached_tokens"].as_u64())
+}
+
 /// larger events or bodies are skipped rather than held in memory
 const MAX_BUFFER: usize = 8 * 1024 * 1024;
 
@@ -67,10 +80,7 @@ impl<F: FnOnce(u64)> UsageTap<F> {
         } else {
             &value["response"]["usage"]
         };
-        let tokens = usage["prompt_tokens"]
-            .as_u64()
-            .or_else(|| usage["input_tokens"].as_u64());
-        if let Some(tokens) = tokens
+        if let Some(tokens) = prompt_tokens(usage)
             && let Some(report) = self.report.take()
         {
             report(tokens);

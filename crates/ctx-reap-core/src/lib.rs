@@ -1,8 +1,11 @@
 //! compacts tool results in chat and responses histories
 
+mod binding;
 pub mod outline;
 pub mod projection;
 pub mod recall;
+
+pub use binding::compact_json;
 
 use std::collections::{HashMap, HashSet};
 
@@ -31,7 +34,8 @@ enum Item<'a> {
     Other,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Protocol {
     ChatCompletions,
     Responses,
@@ -247,7 +251,7 @@ fn compact(items: &mut [Value], policy: Policy, protocol: Protocol) -> Compactio
                 &items[index],
                 protocol,
                 output.len(),
-                receipt(output.len(), None),
+                receipt(output.len(), None, false),
             );
             if let Some((compacted, omitted)) = replaced {
                 compaction.receipts += 1;
@@ -265,9 +269,18 @@ fn outline_receipt(
     language: outline::SourceLanguage,
     outline: &outline::Outline,
     ref_id: &projection::RefId,
+    recall: bool,
 ) -> String {
+    let recover = if recall {
+        format!(
+            "To read a body, call {} with this ref_id and a literal string from it, or repeat the tool call.",
+            recall::RECALL_TOOL
+        )
+    } else {
+        "Repeat the tool call if you need a body.".to_owned()
+    };
     format!(
-        "{RECEIPT_PREFIX}abbreviated {} source of {path}, {} lines and {} bytes. Function bodies are elided and marked with their original line numbers; ref_id {ref_id} holds the exact source. Repeat the tool call if you need a body.]\n{}",
+        "{RECEIPT_PREFIX}abbreviated {} source of {path}, {} lines and {} bytes. Function bodies are elided and marked with their original line numbers; ref_id {ref_id} holds the exact source. {recover}]\n{}",
         language.name(),
         source.lines().count(),
         source.len(),
@@ -275,8 +288,14 @@ fn outline_receipt(
     )
 }
 
-fn receipt(omitted_bytes: usize, archived: Option<&projection::RefId>) -> String {
+/// `recall` names the recall tool in an archived receipt, so the model recovers lines
+/// without re-running a tool that may be slow or have side effects
+fn receipt(omitted_bytes: usize, archived: Option<&projection::RefId>, recall: bool) -> String {
     match archived {
+        Some(ref_id) if recall => format!(
+            "{RECEIPT_PREFIX}{omitted_bytes} bytes of completed tool output archived as ref_id {ref_id}. To read lines from it, call {} with this ref_id and a literal string they contain, or repeat the tool call.]",
+            recall::RECALL_TOOL
+        ),
         Some(ref_id) => format!(
             "{RECEIPT_PREFIX}{omitted_bytes} bytes of completed tool output archived as ref_id {ref_id}. Repeat the tool call if you need it.]"
         ),
@@ -325,11 +344,11 @@ mod tests {
             compact_chat_messages(&mut messages, policy(0)),
             Compaction {
                 receipts: 1,
-                omitted_bytes: output.len() - receipt(output.len(), None).len(),
+                omitted_bytes: output.len() - receipt(output.len(), None, false).len(),
             }
         );
         assert_eq!(messages[2]["tool_call_id"], "call_1");
-        assert_eq!(messages[2]["content"], receipt(output.len(), None));
+        assert_eq!(messages[2]["content"], receipt(output.len(), None, false));
         assert_eq!(messages[6], pending);
         assert_eq!(receipts(&mut messages, policy(0)), 0);
     }
@@ -342,7 +361,7 @@ mod tests {
         messages.extend(exchange("call_3", &output, "Third answer"));
 
         assert_eq!(receipts(&mut messages, policy(2)), 1);
-        assert_eq!(messages[2]["content"], receipt(output.len(), None));
+        assert_eq!(messages[2]["content"], receipt(output.len(), None, false));
         assert_eq!(messages[6]["content"], output);
         assert_eq!(messages[10]["content"], output);
     }
@@ -371,7 +390,7 @@ mod tests {
 
         assert_eq!(receipts(&mut messages, tiny), 1);
         assert_eq!(receipts(&mut messages, tiny), 0);
-        assert_eq!(messages[2]["content"], receipt(output.len(), None));
+        assert_eq!(messages[2]["content"], receipt(output.len(), None, false));
     }
 
     #[test]
@@ -404,8 +423,8 @@ mod tests {
         ];
 
         assert_eq!(compact_responses_input(&mut items, policy(0)).receipts, 2);
-        assert_eq!(items[4]["output"], receipt(output.len(), None));
-        assert_eq!(items[5]["output"], receipt(output.len(), None));
+        assert_eq!(items[4]["output"], receipt(output.len(), None, false));
+        assert_eq!(items[5]["output"], receipt(output.len(), None, false));
         assert_eq!(items[5]["call_id"], "call_2");
         assert_eq!(items[9]["output"], output);
     }
