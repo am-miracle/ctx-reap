@@ -20,8 +20,8 @@ use config::{Config, Mode};
 use ctx_reap_core::{
     Policy, Protocol,
     projection::{
-        BranchId, Digest, Epoch, EpochRequest, Expired, Owner, OwnerKey, ProjectionStore,
-        Projector, StoreError, estimate_tokens,
+        BranchId, Digest, Epoch, EpochRequest, Expired, Owner, OwnerKey, PendingAdvance,
+        ProjectionStore, Projector, StoreError, estimate_tokens,
     },
     recall::{RecallLimits, offer_recall},
 };
@@ -62,8 +62,8 @@ struct Report {
     receipts: usize,
     omitted_bytes: usize,
     recalling: Option<Recalling>,
-    /// body of the request that caches a deferred advance's projection
-    warm: Option<Bytes>,
+    /// a deferred advance, and the body of the request that caches its projection
+    warm: Option<(Bytes, PendingAdvance)>,
 }
 
 /// a projected request that offers the recall tool
@@ -124,7 +124,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 projector: Projector::new(store, policy, advance)
                     .archive_outputs(epochs.archive_outputs)
                     .outline_sources(epochs.outline_limits())
-                    .recall_hint(epochs.recall_tool)
                     .warm_advances(epochs.warm_advances)
                     .restore_named_sources(epochs.restore_tokens()),
                 owner_key,
@@ -272,13 +271,17 @@ async fn forward(
 
     let continuation_headers = recalling.as_ref().map(|_| headers.clone());
     let warmup = match (&mut report, &calibrating) {
-        (Some(report), Some((_, projected))) => report.warm.take().map(|body| Warmup {
-            client: proxy.client.clone(),
-            url: url.clone(),
-            headers: headers.clone(),
-            body,
-            branch: projected.branch,
-        }),
+        (Some(report), Some((epochs, projected))) => {
+            report.warm.take().map(|(body, pending)| Warmup {
+                client: proxy.client.clone(),
+                url: url.clone(),
+                headers: headers.clone(),
+                body,
+                branch: projected.branch,
+                epochs: Arc::clone(epochs),
+                pending,
+            })
+        }
         _ => None,
     };
     let upstream = match proxy
@@ -473,6 +476,7 @@ async fn project_body(
             overhead_tokens,
             requested,
             now: SystemTime::now(),
+            offers_recall: offered,
         });
         payload[protocol.items_field()] = items;
         (payload, offered, position, result)
@@ -510,6 +514,7 @@ async fn project_body(
             trigger = ?advance.trigger,
             exchanges = advance.exchanges,
             saved_tokens = advance.saved_tokens,
+            deferred = projection.warm.is_some(),
             "advanced epoch"
         );
     }
@@ -525,7 +530,7 @@ async fn project_body(
         recalling: None,
         warm: projection
             .warm
-            .map(|items| warm_body(&payload, protocol, items)),
+            .map(|warm| (warm_body(&payload, protocol, warm.items), warm.pending)),
     };
     if projection.restored_sources > 0 {
         tracing::info!(
@@ -585,26 +590,43 @@ struct Warmup {
     headers: HeaderMap,
     body: Bytes,
     branch: BranchId,
+    epochs: Arc<Epochs>,
+    pending: PendingAdvance,
 }
 
-/// sends the warm-up when dropped with the client's response body, so it never
-/// competes with that response for the provider
-struct WarmOnDrop(Warmup);
-
-impl Drop for WarmOnDrop {
-    fn drop(&mut self) {
-        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
-            return;
-        };
-        let warmup = &mut self.0;
-        let request = warmup
-            .client
-            .post(warmup.url.clone())
-            .headers(std::mem::take(&mut warmup.headers))
+impl Warmup {
+    /// commits the deferred advance, then caches its prefix without holding up the
+    /// client's next request
+    async fn commit_and_send(self) {
+        let Warmup {
+            client,
+            url,
+            headers,
+            body,
+            branch,
+            epochs,
+            pending,
+        } = self;
+        let branch = branch.0;
+        match tokio::task::spawn_blocking(move || epochs.projector.commit(pending)).await {
+            Ok(Ok(epoch)) => {
+                tracing::info!(branch, epoch = epoch.0, "committed the warmed advance")
+            }
+            Ok(Err(err)) => {
+                tracing::warn!(branch, %err, "the warmed advance was not committed");
+                return;
+            }
+            Err(err) => {
+                tracing::warn!(branch, %err, "committing the warmed advance failed");
+                return;
+            }
+        }
+        let request = client
+            .post(url)
+            .headers(headers)
             .header(header::CONTENT_TYPE, "application/json")
-            .body(std::mem::take(&mut warmup.body));
-        let branch = warmup.branch.0;
-        runtime.spawn(async move {
+            .body(body);
+        tokio::spawn(async move {
             match request.send().await {
                 Ok(response) => {
                     let status = response.status();
@@ -613,22 +635,11 @@ impl Drop for WarmOnDrop {
                     let usage = serde_json::from_slice::<Value>(&body)
                         .map(|mut body| body["usage"].take())
                         .unwrap_or_default();
-                    let tokens = |fields: [&str; 2]| {
-                        fields.iter().find_map(|field| {
-                            field
-                                .split('.')
-                                .try_fold(&usage, |value, key| value.get(key))
-                                .and_then(Value::as_u64)
-                        })
-                    };
                     tracing::info!(
                         branch,
                         %status,
-                        prompt_tokens = tokens(["prompt_tokens", "input_tokens"]),
-                        cached_tokens = tokens([
-                            "prompt_tokens_details.cached_tokens",
-                            "input_tokens_details.cached_tokens"
-                        ]),
+                        prompt_tokens = usage::prompt_tokens(&usage),
+                        cached_tokens = usage::cached_tokens(&usage),
                         "warmed the advanced projection"
                     );
                 }
@@ -638,17 +649,17 @@ impl Drop for WarmOnDrop {
     }
 }
 
-/// a failed response leaves the next request on this projection, so it is not warmed
+/// commits and warms a deferred advance once the client's response body has been sent
+/// in full, so it never competes with that response for the provider; a non-success,
+/// failed or abandoned response leaves the next request on the cached projection
 fn with_warmup(response: Response, warmup: Option<Warmup>) -> Response {
     let Some(warmup) = warmup.filter(|_| response.status().is_success()) else {
         return response;
     };
-    let warmup = WarmOnDrop(warmup);
     response.map(|body| {
-        Body::from_stream(body.into_data_stream().map(move |chunk| {
-            let _ = &warmup;
-            chunk
-        }))
+        let finished = futures_util::stream::once(warmup.commit_and_send())
+            .filter_map(|()| async { None::<Result<Bytes, axum::Error>> });
+        Body::from_stream(body.into_data_stream().chain(finished))
     })
 }
 
@@ -796,7 +807,6 @@ mod tests {
         )
         .archive_outputs(true)
         .outline_sources(Some(OutlineLimits::default()))
-        .recall_hint(true)
         .warm_advances(warm);
         let epochs = Arc::new(Epochs {
             projector,
@@ -1138,6 +1148,62 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_failed_warmed_advance_leaves_the_retry_on_the_cached_projection() {
+        let (probe, _) = epoch_proxy().await;
+        let body = history(3);
+        let estimated: u64 = reported(
+            &send(&probe, &body, "Bearer a", "c1", None).await,
+            "x-ctx-reap-estimated-tokens",
+        )
+        .parse()
+        .unwrap();
+        let captured = Captured::default();
+        let sink = Arc::clone(&captured);
+        let upstream = Router::new().fallback(move |headers: HeaderMap, body: Bytes| {
+            let sink = Arc::clone(&sink);
+            async move {
+                let mut sink = sink.lock().unwrap();
+                sink.push((headers, serde_json::from_slice(&body).unwrap()));
+                if sink.len() == 1 {
+                    StatusCode::TOO_MANY_REQUESTS.into_response()
+                } else {
+                    axum::Json(json!({"usage": {"prompt_tokens": 1}})).into_response()
+                }
+            }
+        });
+        let policy = AdvancePolicy {
+            high_watermark: estimated - 1,
+            ..POLICY
+        };
+        let (proxy, _) = proxy_with(
+            Box::new(MemoryProjectionStore::new()),
+            upstream,
+            RecallLimits::default(),
+            policy,
+            true,
+        )
+        .await;
+        let forwarded = |n: usize| captured.lock().unwrap()[n].1.clone();
+
+        let limited = send(&proxy, &body, "Bearer a", "c1", None).await;
+        assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
+        limited.bytes().await.unwrap();
+        let retry = send(&proxy, &body, "Bearer a", "c1", None).await;
+        assert_eq!(reported(&retry, "x-ctx-reap-receipts"), "0");
+        retry.bytes().await.unwrap();
+        for _ in 0..200 {
+            if captured.lock().unwrap().len() == 3 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+
+        assert_eq!(forwarded(1)["messages"], body["messages"]);
+        assert!(!receipt_refs(&forwarded(2)["messages"]).is_empty());
+        assert_eq!(forwarded(2)["max_tokens"], 1);
+    }
+
+    #[tokio::test]
     async fn calibrates_estimates_from_json_and_streamed_usage() {
         for stream in [false, true] {
             let (proxy, captured) = epoch_proxy().await;
@@ -1284,16 +1350,27 @@ mod tests {
                 .starts_with(r#"{"model":"m","messages":"#)
         );
 
-        for skipped in [
-            with(history(4), json!({"n": 2, "tools": [shell]})),
-            with(
-                history(4),
-                json!({"tools": [shell, {"type": "function", "function": {"name": RECALL_TOOL}}]}),
+        for (skipped, owner) in [
+            (
+                with(history(4), json!({"n": 2, "tools": [shell]})),
+                "Bearer b",
+            ),
+            (
+                with(
+                    history(4),
+                    json!({"tools": [shell, {"type": "function", "function": {"name": RECALL_TOOL}}]}),
+                ),
+                "Bearer c",
             ),
         ] {
-            send(&proxy, &skipped, "Bearer b", "c1", None).await;
+            let response = send(&proxy, &skipped, owner, "c1", Some("0")).await;
+            assert_ne!(reported(&response, "x-ctx-reap-receipts"), "0");
             let n = captured.lock().unwrap().len() - 1;
             assert_eq!(forwarded(n)["tools"], skipped["tools"]);
+            assert!(
+                !receipt_refs(&forwarded(n)["messages"]).is_empty()
+                    && !forwarded(n)["messages"].to_string().contains(RECALL_TOOL)
+            );
         }
     }
 

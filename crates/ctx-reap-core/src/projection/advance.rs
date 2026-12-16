@@ -91,19 +91,46 @@ impl AdvancePolicy {
             .saturating_add(self.high_watermark.saturating_sub(self.low_watermark) / 2)
     }
 
-    /// whether the savings, at the cached price, repay the rebuilt prefix at the
-    /// uncached price over `payback_requests`; the tokens removed would mostly have
-    /// been cached, while the rebuilt prefix is reprocessed in full once
+    /// the least `advance` may still save after outlines spend part of its reduction,
+    /// so the advance committed meets the same conditions as the one chosen
+    pub fn required_savings(&self, input: &AdvanceInput, advance: &Advance) -> u64 {
+        let required = match advance.trigger {
+            Trigger::Pressure => {
+                let reach = advance
+                    .saved_tokens
+                    .min(input.estimated_tokens.saturating_sub(self.low_watermark));
+                let payback = if input.estimated_tokens <= self.ceiling() {
+                    self.payback_savings(input)
+                } else {
+                    0
+                };
+                reach.max(payback)
+            }
+            Trigger::Request | Trigger::ColdPrefix => 0,
+        };
+        required.max(self.min_reduction)
+    }
+
     fn pays_back(&self, input: &AdvanceInput, saved_tokens: u64) -> bool {
-        let cached = self.cached_token_cost_percent.min(100);
-        let rebuilt = input
-            .estimated_tokens
-            .saturating_sub(saved_tokens)
-            .saturating_sub(input.unchanged_tokens);
-        saved_tokens
-            .saturating_mul(cached)
-            .saturating_mul(self.payback_requests)
-            >= rebuilt.saturating_mul(100 - cached)
+        saved_tokens >= self.payback_savings(input)
+    }
+
+    /// the least saving that, at the cached price, repays the rebuilt prefix at the
+    /// uncached price over `payback_requests`; the tokens removed would mostly have
+    /// been cached, while the rebuilt prefix is reprocessed in full once. Solves
+    /// `saved × c × n ≥ (estimated − unchanged − saved) × (100 − c)` for `saved`.
+    fn payback_savings(&self, input: &AdvanceInput) -> u64 {
+        let cached = u128::from(self.cached_token_cost_percent.min(100));
+        let changed = u128::from(
+            input
+                .estimated_tokens
+                .saturating_sub(input.unchanged_tokens),
+        );
+        let weight = cached * u128::from(self.payback_requests) + (100 - cached);
+        if weight == 0 {
+            return 0;
+        }
+        u64::try_from((changed * (100 - cached)).div_ceil(weight)).unwrap_or(u64::MAX)
     }
 }
 
@@ -246,6 +273,33 @@ mod tests {
             PRICED.evaluate(&large),
             advance(Trigger::Pressure, 1, 4_500)
         );
+    }
+
+    #[test]
+    fn outlines_may_spend_only_what_the_payback_check_leaves() {
+        // close watermarks: reaching 9,000 needs only 1,500 of the 4,500 saved
+        let close = AdvancePolicy {
+            low_watermark: 9_000,
+            ..PRICED
+        };
+        let chosen = input(10_500, &[4_500]);
+        let advance = close.evaluate(&chosen).unwrap();
+
+        // 10,500 × 90 / 290 rounds up to 3,259
+        let required = close.required_savings(&chosen, &advance);
+        assert_eq!(required, 3_259);
+        assert!(close.pays_back(&chosen, required));
+        assert!(!close.pays_back(&chosen, required - 1));
+
+        let past_ceiling = input(10_501, &[4_500]);
+        let advance = close.evaluate(&past_ceiling).unwrap();
+        assert_eq!(close.required_savings(&past_ceiling, &advance), 1_501);
+        let requested = AdvanceInput {
+            requested: Some(Epoch(2)),
+            ..chosen
+        };
+        let advance = close.evaluate(&requested).unwrap();
+        assert_eq!(close.required_savings(&requested, &advance), 500);
     }
 
     #[test]

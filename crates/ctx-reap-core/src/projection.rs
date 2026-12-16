@@ -20,7 +20,7 @@ pub use advance::{Advance, AdvanceInput, AdvancePolicy, Trigger};
 pub use archive::{ArchiveEntry, Recall, RefId, check_archive, exchange_digests};
 pub use memory::MemoryProjectionStore;
 pub use owner::{OWNER_KEY_LEN, OwnerKey};
-pub use projector::{EpochRequest, Projection, Projector, estimate_tokens};
+pub use projector::{EpochRequest, PendingAdvance, Projection, Projector, Warm, estimate_tokens};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Digest(pub [u8; 32]);

@@ -143,8 +143,8 @@ fn contains_word(text: &str, word: &str) -> bool {
     })
 }
 
-/// inclusive 1-based line ranges, each from the last line before an elided body
-/// that names an identifier through the end of that body
+/// inclusive 1-based line ranges, each from the last line of a function's declaration
+/// that names an identifier through the end of its elided body
 fn sections(
     source: &str,
     language: SourceLanguage,
@@ -162,21 +162,19 @@ fn sections(
         return Vec::new();
     };
     let lines: Vec<_> = source.lines().collect();
-    let mut previous = 0;
-    let mut found = Vec::new();
-    for (first, last) in parsed.elided {
-        let header = previous..first.saturating_sub(1).min(lines.len());
-        let named = header.rev().find(|&index| {
-            identifiers
-                .iter()
-                .any(|identifier| contains_word(lines[index], identifier))
-        });
-        if let Some(index) = named {
-            found.push((index + 1, last));
-        }
-        previous = previous.max(last);
-    }
-    found
+    parsed
+        .elided
+        .iter()
+        .filter_map(|elided| {
+            let (first, last) = elided.declaration;
+            let named = (first..=last.min(lines.len())).rev().find(|&line| {
+                identifiers
+                    .iter()
+                    .any(|identifier| contains_word(lines[line - 1], identifier))
+            })?;
+            Some((named, elided.body.1))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -226,6 +224,31 @@ mod tests {
         assert_eq!(
             text,
             "[ctx-reap: lines 3-5 of inventory/helpers.py, restored from ref_id 07070707070707070707070707070707 because this message names them]\ndef load_journal(key: str, limit: int = 4) -> int:\n    spread = 9896\n    return spread"
+        );
+    }
+
+    #[test]
+    fn matches_brace_declarations_and_ignores_comments_between_functions() {
+        let rust = "// see load_journal below\nfn seal_lease() {\n    let total = 1234;\n    total;\n}\n\nfn load_journal() {\n    let spread = 9896;\n    spread;\n}\n";
+        let typescript = "const loadJournal =\n  async (key: string) => {\n    const spread = 9896;\n    return spread;\n  };\n";
+        let limits = OutlineLimits::default();
+
+        assert_eq!(
+            sections(rust, SourceLanguage::Rust, &limits, &["load_journal"]),
+            [(7, 10)]
+        );
+        assert_eq!(
+            sections(
+                typescript,
+                SourceLanguage::TypeScript,
+                &limits,
+                &["loadJournal"]
+            ),
+            [(1, 5)]
+        );
+        assert_eq!(
+            sections(SOURCE, SourceLanguage::Python, &limits, &["spread"]),
+            []
         );
     }
 
