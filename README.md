@@ -22,7 +22,7 @@ Compacted routes buffer the request body up to `max_request_bytes`. A rewritten 
 
 Set `collection.mode = "epochs"` to keep the projected history stable between compactions so the provider can keep reusing its cached prefix. ctx-reap tracks each conversation branch by digests of its messages. A request that extends a branch receives the same projection plus its new messages. Compaction happens only at an epoch boundary, when it would save at least `min_reduction_tokens` and one of these holds:
 
-- The estimated prompt exceeds `high_watermark_tokens`. The oldest eligible exchanges are compacted until the estimate falls below `low_watermark_tokens`. The advance must also pay back the cache it gives up within `payback_requests` requests, with the tokens it saves weighted at `cached_token_cost_percent` of the uncached price (10 by default; 100 turns the check off). Past `high_watermark_tokens` plus half the gap between the watermarks, pressure advances regardless. See [ADR 0006](docs/adr/0006-advance-under-pressure-only-when-it-pays-back.md).
+- The estimated prompt exceeds `high_watermark_tokens`. The oldest eligible exchanges are compacted until the estimate falls below `low_watermark_tokens`. The advance must also pay back the cache it gives up within `payback_requests` requests, with the tokens it saves weighted at `cached_token_cost_percent` of the uncached price (10 by default; 100 turns the check off). Past `high_watermark_tokens` plus half the gap between the watermarks, pressure advances regardless.
 - The branch has been idle longer than `cache_retention_secs`, or its model, instructions, or tools changed. Every eligible exchange is compacted.
 - The client sends `x-ctx-reap-advance: <epoch>` naming the current epoch. Every eligible exchange is compacted. A stale epoch does not trigger a boundary.
 
@@ -47,7 +47,7 @@ Set `restore_named_sources = true`, with `archive_outputs`, so that recovering s
 - Otherwise, ctx-reap appends each function whose declaration names an identifier from the message: a name in backticks, or a word containing an underscore, a digit or an inner capital.
 - Each block opens with a `[ctx-reap: ...]` line naming the path and `ref_id`.
 
-The edited message is stored like a recall turn, so later requests repeat it byte for byte and the cached prefix is kept. A file already restored whole is not restored again. It works with both protocols, and each restoration is logged at info level as `restored named sources`. See [ADR 0007](docs/adr/0007-restore-source-a-user-message-names.md).
+The edited message is stored like a recall turn, so later requests repeat it byte for byte and the cached prefix is kept. A file already restored whole is not restored again. It works with both protocols, and each restoration is logged at info level as `restored named sources`.
 
 ## Repository layout
 
