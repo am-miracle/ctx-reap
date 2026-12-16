@@ -55,6 +55,23 @@ impl Default for RecallLimits {
     }
 }
 
+/// how a recall call was answered, for the proxy's log
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Found,
+    Unavailable,
+    /// malformed arguments or the round limit; the lookup never ran
+    Rejected,
+    Failed,
+}
+
+/// the tool result text and how it was reached
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Answer {
+    pub content: String,
+    pub outcome: Outcome,
+}
+
 /// room kept for the summary and notes around the matched lines
 const NOTES_BYTES: usize = 400;
 const CUT: &str = " [line cut]";
@@ -66,33 +83,41 @@ pub fn answer(
     round: usize,
     limits: &RecallLimits,
     lookup: impl FnOnce(&RefId) -> Result<Recall, StoreError>,
-) -> String {
+) -> Answer {
+    let rejected = |reason| Answer {
+        content: failure(reason),
+        outcome: Outcome::Rejected,
+    };
     if round > limits.max_rounds {
-        return failure("the recall round limit is reached; continue without recalling");
+        return rejected("the recall round limit is reached; continue without recalling");
     }
     let Ok(arguments) = serde_json::from_str::<Value>(arguments) else {
-        return failure("arguments must be a JSON object with ref_id and grep_pattern");
+        return rejected("arguments must be a JSON object with ref_id and grep_pattern");
     };
     let (Some(ref_id), Some(pattern)) = (
         arguments["ref_id"].as_str(),
         arguments["grep_pattern"].as_str(),
     ) else {
-        return failure("arguments must be a JSON object with ref_id and grep_pattern");
+        return rejected("arguments must be a JSON object with ref_id and grep_pattern");
     };
     let Some(ref_id) = RefId::parse(ref_id) else {
-        return failure("ref_id must be the 32 hex characters named in a receipt");
+        return rejected("ref_id must be the 32 hex characters named in a receipt");
     };
     if pattern.is_empty() || pattern.chars().count() > MAX_PATTERN_LEN {
-        return failure("grep_pattern must be 1 to 256 characters");
+        return rejected("grep_pattern must be 1 to 256 characters");
     }
     if pattern.contains(['\n', '\r']) {
-        return failure("grep_pattern matches within one line and cannot contain a line break");
+        return rejected("grep_pattern matches within one line and cannot contain a line break");
     }
-    match lookup(&ref_id) {
-        Ok(Recall::Original(content)) => search(&content, pattern, limits),
-        Ok(Recall::Unavailable) => Recall::UNAVAILABLE.to_owned(),
-        Err(_) => failure("the archive could not be read; repeat the tool call if you need it"),
-    }
+    let (content, outcome) = match lookup(&ref_id) {
+        Ok(Recall::Original(content)) => (search(&content, pattern, limits), Outcome::Found),
+        Ok(Recall::Unavailable) => (Recall::UNAVAILABLE.to_owned(), Outcome::Unavailable),
+        Err(_) => (
+            failure("the archive could not be read; repeat the tool call if you need it"),
+            Outcome::Failed,
+        ),
+    };
+    Answer { content, outcome }
 }
 
 fn failure(reason: &str) -> String {
@@ -372,13 +397,18 @@ mod tests {
         ];
 
         for call in &calls {
-            let result = answer(call, 1, &limits(), |_| panic!("looked up {call}"));
+            let Answer {
+                content: result,
+                outcome,
+            } = answer(call, 1, &limits(), |_| panic!("looked up {call}"));
+            assert_eq!(outcome, Outcome::Rejected);
             assert!(result.starts_with("[ctx-reap recall error: "), "{result}");
             assert!(result.len() < 120 && !result.contains(&long));
         }
         let ok = json!({"ref_id": ref_id, "grep_pattern": "é".repeat(MAX_PATTERN_LEN)}).to_string();
         let exhausted = answer(&ok, 5, &limits(), |_| panic!("looked up"));
-        assert!(exhausted.contains("round limit"));
+        assert_eq!(exhausted.outcome, Outcome::Rejected);
+        assert!(exhausted.content.contains("round limit"));
     }
 
     #[test]
@@ -390,13 +420,20 @@ mod tests {
             assert_eq!(*id, ref_id);
             Ok(Recall::Original("a\nb".into()))
         });
-        assert_eq!(found, "[ctx-reap recall: 1 matching line]\n2: b\n");
+        assert_eq!(found.content, "[ctx-reap recall: 1 matching line]\n2: b\n");
+        assert_eq!(found.outcome, Outcome::Found);
         assert_eq!(
             answer(&call, 1, &limits(), |_| Ok(Recall::Unavailable)),
-            Recall::UNAVAILABLE
+            Answer {
+                content: Recall::UNAVAILABLE.to_owned(),
+                outcome: Outcome::Unavailable
+            }
         );
+        let failed = answer(&call, 1, &limits(), |_| Err(StoreError::InvalidArchive));
+        assert_eq!(failed.outcome, Outcome::Failed);
         assert!(
-            answer(&call, 1, &limits(), |_| Err(StoreError::InvalidArchive))
+            failed
+                .content
                 .starts_with("[ctx-reap recall error: the archive could not be read")
         );
     }
