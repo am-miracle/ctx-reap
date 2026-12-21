@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = ["crates/*", "bindings/python", "bindings/node"]
 default-members = ["crates/ctx-reap-proxy"]
 
 [workspace.package]
@@ -12,3 +12,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["arbitrary_precision", "preserve_order"] }
 ctx-reap-core = { path = "crates/ctx-reap-core" }
 ctx-reap-store = { path = "crates/ctx-reap-store" }
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1

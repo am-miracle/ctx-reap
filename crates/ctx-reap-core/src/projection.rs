@@ -7,6 +7,7 @@ pub mod conformance;
 mod memory;
 mod owner;
 mod projector;
+mod restore;
 
 use std::collections::HashSet;
 use std::fmt;
@@ -19,7 +20,7 @@ pub use advance::{Advance, AdvanceInput, AdvancePolicy, Trigger};
 pub use archive::{ArchiveEntry, Recall, RefId, check_archive, exchange_digests};
 pub use memory::MemoryProjectionStore;
 pub use owner::{OWNER_KEY_LEN, OwnerKey};
-pub use projector::{EpochRequest, Projection, Projector, estimate_tokens};
+pub use projector::{EpochRequest, PendingAdvance, Projection, Projector, Warm, estimate_tokens};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Digest(pub [u8; 32]);
@@ -142,13 +143,14 @@ pub struct Override {
     pub archived: Option<RefId>,
 }
 
-/// replaces the assistant message delivered at `position` with the turn the provider
-/// produced, including the recall rounds the client never saw; it applies only while
-/// the history holds a message with `key` there
+/// replaces the message at `position`: a delivered assistant message with the turn the
+/// provider produced, including the recall rounds the client never saw, or a user
+/// message with the source it named restored; it applies only while the history
+/// holds a message with `key` there
 #[derive(Clone, Debug, PartialEq)]
 pub struct Turn {
     pub position: usize,
-    /// [`Digest::of_turn`] of the delivered message
+    /// [`Digest::of_turn`] of the message in the history
     pub key: Digest,
     pub messages: Vec<Value>,
 }

@@ -93,8 +93,15 @@ impl Default for OutlineLimits {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Outline {
     pub text: String,
-    /// inclusive 1-based line ranges of the elided bodies in the source
-    pub elided: Vec<(usize, usize)>,
+    pub elided: Vec<Elided>,
+}
+
+/// inclusive 1-based line ranges in the source
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Elided {
+    /// the function's declaration, through the line its body opens on
+    pub declaration: (usize, usize),
+    pub body: (usize, usize),
 }
 
 /// the source with its function bodies elided, or `None` unless the source parses
@@ -146,7 +153,10 @@ pub fn outline(source: &str, language: SourceLanguage, limits: &OutlineLimits) -
         text.push_str(&source[copied..start]);
         text.push_str(&replacement);
         copied = body.end_byte();
-        elided.push(lines);
+        elided.push(Elided {
+            declaration: declaration(body, language),
+            body: lines,
+        });
     }
     if elided.is_empty() {
         return None;
@@ -199,27 +209,78 @@ fn elision(body: Node, language: SourceLanguage) -> Option<(usize, String, (usiz
     }
 }
 
+/// arguments that make a read tool return part of a file
+const PARTIAL_READ_KEYS: &[&str] = &[
+    "offset",
+    "limit",
+    "start_line",
+    "end_line",
+    "line_start",
+    "line_end",
+    "lines",
+    "line_range",
+    "view_range",
+    "range",
+    "head",
+    "tail",
+    "max_lines",
+];
+
+/// commands whose output is a selection or transformation of a file, not the file
+const SELECTING_COMMANDS: &[&str] = &[
+    "head", "tail", "sed", "awk", "grep", "egrep", "fgrep", "rg", "cut", "nl", "sort", "uniq",
+    "tr", "diff", "git", "less", "more",
+];
+
+fn declaration(body: Node, language: SourceLanguage) -> (usize, usize) {
+    let function = body.parent().unwrap_or(body);
+    // an anonymous function takes the name it is bound to, which may sit on an earlier line
+    let named = match function.kind() {
+        "arrow_function" | "function_expression" => function.parent().filter(|binding| {
+            matches!(
+                binding.kind(),
+                "variable_declarator"
+                    | "public_field_definition"
+                    | "pair"
+                    | "assignment_expression"
+            )
+        }),
+        _ => None,
+    };
+    let first = named.unwrap_or(function).start_position().row + 1;
+    // a Python block starts at its first statement, a brace block on its declaration's line
+    let opens = match language {
+        SourceLanguage::Python => body.start_position().row,
+        _ => body.start_position().row + 1,
+    };
+    (first, opens.max(first))
+}
+
 /// the one source file a tool call's arguments name, if they name exactly one and
-/// do not pipe, redirect or chain commands that could transform its contents
+/// read it whole: no line ranges, flags, selecting commands, pipes, redirects or chains
 pub fn source_path(arguments: &str) -> Option<(SourceLanguage, String)> {
     let parsed = serde_json::from_str::<Value>(arguments).ok();
     let mut strings = Vec::new();
     match &parsed {
+        Some(value) if names_a_range(value) => return None,
         Some(value) => collect_strings(value, &mut strings),
         None => strings.push(arguments),
     }
     let mut paths = BTreeSet::new();
     for text in strings {
-        let tokens: Vec<_> = text.split_whitespace().collect();
-        if tokens
-            .iter()
-            .any(|token| ["|", "||", "&&", ";", ">", ">>", "<"].contains(token))
-            || text.contains(['|', ';', '>', '`', '$'])
+        let tokens: Vec<_> = text
+            .split_whitespace()
+            .map(|token| token.trim_matches(['"', '\'']))
+            .collect();
+        if tokens.iter().any(|token| {
+            ["|", "||", "&&", ";", ">", ">>", "<"].contains(token)
+                || (token.len() > 1 && token.starts_with('-'))
+                || SELECTING_COMMANDS.contains(&token.rsplit('/').next().unwrap_or(token))
+        }) || text.contains(['|', ';', '>', '`', '$'])
         {
             return None;
         }
         for token in tokens {
-            let token = token.trim_matches(['"', '\'']);
             if SourceLanguage::of_path(token).is_some() {
                 paths.insert(token);
             }
@@ -231,6 +292,16 @@ pub fn source_path(arguments: &str) -> Option<(SourceLanguage, String)> {
         return None;
     }
     Some((SourceLanguage::of_path(path)?, path.to_owned()))
+}
+
+fn names_a_range(value: &Value) -> bool {
+    match value {
+        Value::Array(items) => items.iter().any(names_a_range),
+        Value::Object(map) => map.iter().any(|(key, item)| {
+            (PARTIAL_READ_KEYS.contains(&key.as_str()) && !item.is_null()) || names_a_range(item)
+        }),
+        _ => false,
+    }
 }
 
 fn collect_strings<'a>(value: &'a Value, strings: &mut Vec<&'a str>) {
@@ -283,7 +354,8 @@ mod tests {
                 let outline = outline(&source, fixture.language, &lenient())
                     .unwrap_or_else(|| panic!("no outline for {}", fixture.path));
 
-                assert_eq!(outline.elided, fixture.elided, "{}", fixture.path);
+                let bodies: Vec<_> = outline.elided.iter().map(|e| e.body).collect();
+                assert_eq!(bodies, fixture.elided, "{}", fixture.path);
                 for kept in &kept {
                     assert!(
                         outline.text.contains(kept.as_str()),
@@ -433,7 +505,7 @@ mod tests {
             found("src/lib.rs", SourceLanguage::Rust)
         );
         assert_eq!(
-            source_path(r#"{"file_path": "/a/b.py", "limit": 200}"#),
+            source_path(r#"{"file_path": "/a/b.py", "limit": null}"#),
             found("/a/b.py", SourceLanguage::Python)
         );
         assert_eq!(
@@ -444,11 +516,14 @@ mod tests {
             source_path(r#"{"command": "cat 'src/x.mts'"}"#),
             found("src/x.mts", SourceLanguage::TypeScript)
         );
-        assert_eq!(
-            source_path("sed -n 1,80p main.py"),
-            found("main.py", SourceLanguage::Python)
-        );
         for arguments in [
+            r#"{"file_path": "/a/b.py", "limit": 200}"#,
+            r#"{"path": "a.rs", "view_range": [1, 40]}"#,
+            r#"{"command": "head -n 100 src/example.py"}"#,
+            r#"{"cmd": ["/usr/bin/tail", "a.rs"]}"#,
+            r#"{"command": "cat -n a.rs"}"#,
+            r#"{"command": "git show HEAD:a.rs"}"#,
+            "sed -n 1,80p main.py",
             r#"{"path": "README.md"}"#,
             r#"{"paths": ["a.rs", "b.rs"]}"#,
             r#"{"command": "cat a.rs | head -20"}"#,

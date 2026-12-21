@@ -9,7 +9,7 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     response::Response,
 };
-use ctx_reap_core::projection::Owner;
+use ctx_reap_core::projection::{Owner, RefId};
 use ctx_reap_core::recall::RECALL_TOOL;
 use futures_util::{Stream, StreamExt};
 use reqwest::{Client, Url};
@@ -94,14 +94,26 @@ impl Session {
             calls
                 .iter()
                 .map(|call| {
-                    let content = epochs.projector.answer_recall(
+                    let arguments = call["function"]["arguments"].as_str().unwrap_or_default();
+                    let answer = epochs.projector.answer_recall(
                         &owner,
                         branch,
-                        call["function"]["arguments"].as_str().unwrap_or_default(),
+                        arguments,
                         round,
                         &epochs.limits,
                     );
-                    json!({"role": "tool", "tool_call_id": call["id"], "content": content})
+                    let ref_id = serde_json::from_str::<Value>(arguments)
+                        .ok()
+                        .and_then(|args| args["ref_id"].as_str().and_then(RefId::parse));
+                    tracing::info!(
+                        branch = branch.0,
+                        round,
+                        ref_id = ref_id.map(|id| id.to_string()).unwrap_or_else(|| "-".into()),
+                        outcome = ?answer.outcome,
+                        result_bytes = answer.content.len(),
+                        "answered recall"
+                    );
+                    json!({"role": "tool", "tool_call_id": call["id"], "content": answer.content})
                 })
                 .collect::<Vec<_>>()
         })
