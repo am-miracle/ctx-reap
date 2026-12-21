@@ -60,6 +60,7 @@ def config(arm: str, port: int, args, state: Path) -> str:
         f'owner_key_path = "{state / "owner.key"}"',
         "archive_outputs = true",
         "outline_sources = true",
+        f"summarize_outputs = {'true' if args.summarize_outputs else 'false'}",
         f"recall_tool = {'true' if args.recall else 'false'}",
         f"high_watermark_tokens = {args.high_watermark}",
         f"low_watermark_tokens = {args.low_watermark}",
@@ -327,6 +328,16 @@ def restorations(log: Path) -> int:
     return sum("restored named sources" in line for line in log.read_text().splitlines())
 
 
+def summaries(log: Path) -> int:
+    count = 0
+    for line in log.read_text().splitlines():
+        # a deferred advance logs zero and reports its summaries once committed
+        committed = "advanced epoch" in line or "committed the warmed advance" in line
+        found = committed and re.search(r"summaries=(\d+)", line)
+        count += int(found.group(1)) if found else 0
+    return count
+
+
 def cost(arm: dict, args) -> float | None:
     """estimated US dollars for the arm's requests and warm-ups at the given prices"""
     if args.price_input is None or arm["cached_tokens"] is None:
@@ -381,6 +392,7 @@ def table(results: dict) -> str:
             f" ({a['warmup_prompt_tokens']:,} prompt, {a['warmup_cached_tokens']:,} cached tokens)"
             if a["warmups"] else "")),
         ("Messages with restored sources", lambda a: f"{a['restorations']}"),
+        ("Outputs sent as summaries", lambda a: f"{a['summaries']}"),
         ("Recalls answered by the proxy", lambda a: recall_cell(a["recalls"])),
     ]
     names = list(arms)
@@ -416,6 +428,8 @@ def main():
     parser.add_argument("--restore-sources", action=argparse.BooleanOptionalAction, default=True,
                         help="restore archived source a new user message names")
     parser.add_argument("--restore-tokens", type=int, default=2000)
+    parser.add_argument("--summarize-outputs", action=argparse.BooleanOptionalAction, default=False,
+                        help="send archived outputs that are not outlined source as summaries")
     parser.add_argument("--price-input", type=float, help="USD per million uncached input tokens")
     parser.add_argument("--price-cached", type=float, help="USD per million cached input tokens")
     parser.add_argument("--price-output", type=float, help="USD per million output tokens")
@@ -471,6 +485,7 @@ def main():
         summary["warmup_prompt_tokens"] = sum(c[1] for c in counted)
         summary["warmup_cached_tokens"] = sum(c[2] for c in counted)
         summary["restorations"] = sum(restorations(log) for log in logs[arm])
+        summary["summaries"] = sum(summaries(log) for log in logs[arm])
         summary["cost_usd"] = cost(summary, args)
         summary["recalls"] = {}
         for log in logs[arm]:

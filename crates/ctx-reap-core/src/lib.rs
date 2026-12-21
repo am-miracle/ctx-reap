@@ -288,6 +288,29 @@ fn outline_receipt(
     )
 }
 
+fn summary_receipt(
+    output: &str,
+    summary: &ctx_reap_summarizer::Summary,
+    ref_id: &projection::RefId,
+    recall: bool,
+) -> String {
+    let recover = if recall {
+        format!(
+            "To read other lines, call {} with this ref_id and a literal string they contain, or repeat the tool call.",
+            recall::RECALL_TOOL
+        )
+    } else {
+        "Repeat the tool call if you need the rest.".to_owned()
+    };
+    format!(
+        "{RECEIPT_PREFIX}partial excerpt of completed tool output: {} of {} lines, quoted exactly after their original line numbers; lines starting with … mark what is left out. ref_id {ref_id} holds all {} bytes. {recover}]\n{}",
+        summary.kept_lines,
+        summary.total_lines,
+        output.len(),
+        summary.text
+    )
+}
+
 /// `recall` names the recall tool in an archived receipt, so the model recovers lines
 /// without re-running a tool that may be slow or have side effects
 fn receipt(omitted_bytes: usize, archived: Option<&projection::RefId>, recall: bool) -> String {

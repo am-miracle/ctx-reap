@@ -14,8 +14,9 @@ use crate::outline::{OutlineLimits, SourceLanguage, outline, source_path};
 use crate::recall::{self, RecallLimits};
 use crate::{
     Policy, Protocol, call_arguments, closed_exchanges, compactable_output, outline_receipt,
-    receipt, with_receipt,
+    receipt, summary_receipt, with_receipt,
 };
+use ctx_reap_summarizer::{SummaryLimits, summarize};
 
 #[derive(Clone, Copy, Debug)]
 pub struct EpochRequest<'a> {
@@ -56,6 +57,9 @@ pub struct Projection {
     pub warm: Option<Warm>,
     /// archived sources restored into this request's new user message
     pub restored_sources: usize,
+    /// summaries among the receipts this request's advance committed; a deferred
+    /// advance carries its own in [`PendingAdvance::summaries`]
+    pub summaries: usize,
 }
 
 /// a deferred pressure advance: once the response to the cached projection succeeds,
@@ -73,6 +77,13 @@ pub struct PendingAdvance {
     from: Epoch,
     overrides: Vec<Override>,
     archive: Vec<ArchiveEntry>,
+    summaries: usize,
+}
+
+impl PendingAdvance {
+    pub fn summaries(&self) -> usize {
+        self.summaries
+    }
 }
 
 /// observed ratios outside this range indicate a mismatched response, not a tokenizer
@@ -86,6 +97,7 @@ pub struct Projector<S> {
     policy: AdvancePolicy,
     archive: bool,
     outline: Option<OutlineLimits>,
+    summarize: bool,
     warm: bool,
     restore_tokens: Option<usize>,
     // resolving, evaluating and committing must not interleave between requests,
@@ -104,6 +116,21 @@ struct NamedSource<'a> {
     ref_id: &'a RefId,
 }
 
+/// declared in the order they are kept when the budget runs short
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Detail {
+    Outline,
+    Summary,
+}
+
+/// an override whose receipt was replaced by an outline or summary
+struct Detailed {
+    index: usize,
+    extra_bytes: u64,
+    receipt: Vec<Value>,
+    detail: Detail,
+}
+
 struct Candidate {
     overrides: Vec<Override>,
     archive: Vec<ArchiveEntry>,
@@ -118,6 +145,7 @@ impl<S: ProjectionStore> Projector<S> {
             policy,
             archive: false,
             outline: None,
+            summarize: false,
             warm: false,
             restore_tokens: None,
             lock: Mutex::new(()),
@@ -134,6 +162,13 @@ impl<S: ProjectionStore> Projector<S> {
     /// with an outline instead of a bare receipt
     pub fn outline_sources(mut self, limits: Option<OutlineLimits>) -> Self {
         self.outline = limits;
+        self
+    }
+
+    /// replaces archived outputs that get no outline with a summary of their exact
+    /// first, last and failure lines
+    pub fn summarize_outputs(mut self, summarize: bool) -> Self {
+        self.summarize = summarize;
         self
     }
 
@@ -286,6 +321,7 @@ impl<S: ProjectionStore> Projector<S> {
         let advance = self.policy.evaluate(&input);
         let mut advance_error = None;
         let mut deferred = None;
+        let mut summaries = 0;
         let mut epoch = branch.epoch;
         let advance = match advance {
             Some(mut advance) => {
@@ -295,18 +331,18 @@ impl<S: ProjectionStore> Projector<S> {
                     archive.extend(candidate.archive);
                 }
                 // parsing waits for a boundary, so requests within an epoch never pay for it
-                if let Some(limits) = &self.outline {
+                if self.outline.is_some() || self.summarize {
                     // the policy chose this advance for what plain receipts save; outlines
-                    // must not leave it short of the reduction it was meant to make
+                    // and summaries must not leave it short of the reduction it was meant to make
                     let required = self.policy.required_savings(&input, &advance);
-                    let cost = self.outline_overrides(
+                    let (cost, summarized) = self.detail_overrides(
                         request,
                         &mut overrides,
-                        limits,
                         |bytes| calibrate(bytes.div_ceil(4)),
                         advance.saved_tokens.saturating_sub(required),
                     );
                     advance.saved_tokens -= cost;
+                    summaries = summarized;
                 }
                 if self.warm
                     && advance.trigger == Trigger::Pressure
@@ -324,6 +360,7 @@ impl<S: ProjectionStore> Projector<S> {
                         from: branch.epoch,
                         overrides,
                         archive,
+                        summaries: std::mem::take(&mut summaries),
                     };
                     deferred = Some((advanced, pending));
                     Some(advance)
@@ -343,10 +380,12 @@ impl<S: ProjectionStore> Projector<S> {
                             branch = self.store.branch(branch.id)?;
                             items = apply(request.items, &branch);
                             epoch = branch.epoch;
+                            summaries = 0;
                             None
                         }
                         Err(error) => {
                             advance_error = Some(error.to_string());
+                            summaries = 0;
                             None
                         }
                     }
@@ -404,6 +443,7 @@ impl<S: ProjectionStore> Projector<S> {
             restored,
             warm,
             restored_sources,
+            summaries,
         }))
     }
 
@@ -584,62 +624,84 @@ impl<S: ProjectionStore> Projector<S> {
         Ok((self.store.branch(id)?, seen))
     }
 
-    /// outlines the overrides of clearly identified source, keeping their extra tokens
-    /// over plain receipts within `budget` by dropping the costliest outlines first, and
-    /// returns the extra tokens spent
-    fn outline_overrides(
+    /// replaces receipts with outlines or summaries, then turns them back into
+    /// receipts, summaries and then the costliest first, until their extra tokens fit
+    /// `budget`; returns the extra tokens spent and how many summaries were kept
+    fn detail_overrides(
         &self,
         request: &EpochRequest,
         overrides: &mut [Override],
-        limits: &OutlineLimits,
         tokens: impl Fn(u64) -> u64,
         budget: u64,
-    ) -> u64 {
-        let mut outlined: Vec<(usize, u64, Vec<Value>)> = overrides
+    ) -> (u64, usize) {
+        let mut detailed: Vec<Detailed> = overrides
             .iter_mut()
             .enumerate()
             .filter_map(|(index, o)| {
-                let outline = self.outline_override(request, o, limits)?;
-                let extra = serialized_len(&outline).saturating_sub(serialized_len(&o.messages));
-                let receipt = std::mem::replace(&mut o.messages, outline);
-                Some((index, extra as u64, receipt))
+                let (messages, detail) = self.detailed_receipt(request, o)?;
+                let extra = serialized_len(&messages).saturating_sub(serialized_len(&o.messages));
+                Some(Detailed {
+                    index,
+                    extra_bytes: extra as u64,
+                    receipt: std::mem::replace(&mut o.messages, messages),
+                    detail,
+                })
             })
             .collect();
-        outlined.sort_by_key(|(_, extra, _)| *extra);
-        let mut cost = tokens(outlined.iter().map(|(_, extra, _)| extra).sum());
+        // ADR 0008: outlined source keeps its outline, so a summary never displaces one
+        detailed.sort_by_key(|d| (d.detail, d.extra_bytes));
+        let spent = |detailed: &[Detailed]| tokens(detailed.iter().map(|d| d.extra_bytes).sum());
+        let mut cost = spent(&detailed);
         while cost > budget
-            && let Some((index, _, receipt)) = outlined.pop()
+            && let Some(dropped) = detailed.pop()
         {
-            overrides[index].messages = receipt;
-            cost = tokens(outlined.iter().map(|(_, extra, _)| extra).sum());
+            overrides[dropped.index].messages = dropped.receipt;
+            cost = spent(&detailed);
         }
-        cost
+        let summaries = detailed
+            .iter()
+            .filter(|d| d.detail == Detail::Summary)
+            .count();
+        (cost, summaries)
     }
 
-    /// the outline that would replace this override's receipt, unless the output is
-    /// not clearly source, parses inconclusively, or the outline saves too little
-    fn outline_override(
+    /// the outline or summary that would replace this override's receipt: an outline
+    /// if the output is clearly source that parses, otherwise a summary, unless either
+    /// saves too little
+    fn detailed_receipt(
         &self,
         request: &EpochRequest,
         o: &Override,
-        limits: &OutlineLimits,
-    ) -> Option<Vec<Value>> {
+    ) -> Option<(Vec<Value>, Detail)> {
         let ref_id = o.archived.as_ref()?;
         let item = &request.items[o.position];
         let output = compactable_output(item, request.protocol, self.compaction)?;
-        let (language, path) =
-            call_arguments(request.items, request.protocol, o.position).and_then(source_path)?;
-        let outline = outline(output, language, limits)?;
-        let text = outline_receipt(
-            output,
-            &path,
-            language,
-            &outline,
-            ref_id,
-            request.offers_recall,
-        );
+        let outlined = self.outline.as_ref().and_then(|limits| {
+            let (language, path) = call_arguments(request.items, request.protocol, o.position)
+                .and_then(source_path)?;
+            let outline = outline(output, language, limits)?;
+            Some(outline_receipt(
+                output,
+                &path,
+                language,
+                &outline,
+                ref_id,
+                request.offers_recall,
+            ))
+        });
+        let (text, detail) = match outlined {
+            Some(text) => (text, Detail::Outline),
+            None if self.summarize => {
+                let summary = summarize(output, &SummaryLimits::default())?;
+                (
+                    summary_receipt(output, &summary, ref_id, request.offers_recall),
+                    Detail::Summary,
+                )
+            }
+            None => return None,
+        };
         let (compacted, _) = with_receipt(item, request.protocol, output.len(), text)?;
-        Some(vec![compacted])
+        Some((vec![compacted], detail))
     }
 
     fn candidates(
@@ -1666,6 +1728,144 @@ mod tests {
         assert!(outlined.starts_with("[ctx-reap: abbreviated Python source of app/steps.py"));
         assert!(outlined.contains("def step_4(x):\n    ...  # lines 58-68\n"));
         assert!(!outlined.contains("ctx_reap_recall"));
+    }
+
+    fn test_log() -> String {
+        let passing =
+            |from: usize| (from..from + 40).map(|n| format!("tests/test_{n}.py::test_case PASSED"));
+        std::iter::once("======= test session starts =======".to_owned())
+            .chain(passing(0))
+            .chain(["E   AssertionError: assert 4821 == 1234".to_owned()])
+            .chain(passing(40))
+            .chain(["======= 1 failed, 80 passed =======".to_owned()])
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn log_run(log: &str) -> Vec<Value> {
+        let mut items = exchange("tests", "shell", json!({"command": "pytest"}), log).to_vec();
+        items.extend(exchange(
+            "last",
+            "shell",
+            json!({"command": "ls"}),
+            "Cargo.toml",
+        ));
+        items
+    }
+
+    fn source_and_log_run(log: &str) -> Vec<Value> {
+        let mut items = exchange(
+            "read",
+            "read_file",
+            json!({"path": "src/add.rs"}),
+            &rust_source(),
+        )
+        .to_vec();
+        items.extend(log_run(log));
+        items
+    }
+
+    #[test]
+    fn summarizes_archived_output_that_is_not_outlined_source() {
+        let projector = outlining(10, u64::MAX, 0).summarize_outputs(true);
+        let log = test_log();
+        let items = source_and_log_run(&log);
+
+        let projection = project(
+            &projector,
+            EpochRequest {
+                offers_recall: true,
+                ..requested(&items, 0)
+            },
+        );
+
+        assert!(is_outline(&projection.items[2]));
+        let summary = projection.items[6]["content"].as_str().unwrap();
+        assert!(summary.starts_with(
+            "[ctx-reap: partial excerpt of completed tool output: 13 of 83 lines, quoted exactly"
+        ), "{summary}");
+        assert!(summary.contains("call ctx_reap_recall with this ref_id"));
+        assert!(summary.contains("\n42: E   AssertionError: assert 4821 == 1234\n"));
+        assert!(summary.ends_with("\n83: ======= 1 failed, 80 passed =======\n"));
+        assert_eq!(projection.summaries, 1);
+        let refs = ref_ids(&projection);
+        assert_eq!(
+            projector
+                .recall(&OWNER, projection.branch, &refs[1])
+                .unwrap(),
+            Recall::Original(log.clone())
+        );
+
+        let retried = project(&projector, requested(&items, 0));
+        assert_eq!(retried.items, projection.items);
+
+        let mut edited = items.clone();
+        edited[8] = json!({"role": "user", "content": "edited"});
+        let fork = project(&projector, request(&edited));
+        assert_ne!(fork.branch, projection.branch);
+        assert_eq!(fork.items[..8], projection.items[..8]);
+    }
+
+    #[test]
+    fn a_summary_never_displaces_an_outline_that_fits() {
+        let source: String = (0..40)
+            .map(|n| {
+                format!(
+                    "def step_{n}(x):\n{}    return x\n\n\n",
+                    "    x = x + 1\n".repeat(10)
+                )
+            })
+            .collect();
+        let mut items = exchange(
+            "read",
+            "read_file",
+            json!({"path": "app/steps.py"}),
+            &source,
+        )
+        .to_vec();
+        items.extend(log_run(&test_log()));
+        let outlined = project(&outlining(10, u64::MAX, 0), requested(&items, 0));
+        let saved = outlined.advance.unwrap().saved_tokens;
+        assert!(is_outline(&outlined.items[2]));
+
+        let projector = outlining(saved, u64::MAX, 0).summarize_outputs(true);
+        let projection = project(&projector, requested(&items, 0));
+
+        assert_eq!(projection.items, outlined.items);
+        assert_eq!(projection.summaries, 0);
+    }
+
+    #[test]
+    fn a_deferred_advance_counts_its_summaries_when_committed() {
+        let items = log_run(&test_log());
+        let estimated = estimate_tokens(&items);
+        let projector = outlining(10, estimated - 1, estimated - 3)
+            .summarize_outputs(true)
+            .warm_advances(true);
+
+        let projection = project(&projector, request(&items));
+
+        assert_eq!(projection.summaries, 0);
+        assert_eq!(projection.warm.unwrap().pending.summaries(), 1);
+    }
+
+    #[test]
+    fn a_summary_the_advance_cannot_afford_stays_a_plain_receipt() {
+        let items = log_run(&test_log());
+        let plain = project(&outlining(10, u64::MAX, 0), requested(&items, 0));
+        let saved = plain.advance.unwrap().saved_tokens;
+
+        let projector = outlining(saved - 1, u64::MAX, 0).summarize_outputs(true);
+        let projection = project(&projector, requested(&items, 0));
+
+        assert_eq!(projection.items, plain.items);
+        assert_eq!(projection.summaries, 0);
+        assert!(
+            projection.items[2]["content"]
+                .as_str()
+                .unwrap()
+                .contains("bytes of completed tool output archived as ref_id")
+        );
     }
 
     #[test]

@@ -31,6 +31,10 @@ The retained original content of compacted tool results.
 **Receipt**  
 A compact representation of a tool result that identifies its archived original.
 
+**Summary**  
+A receipt that also carries lines of the archived result, quoted exactly with their original line numbers, and marks the lines it leaves out.  
+_Avoid_: digest, abstract
+
 **Recall**  
 Retrieval of a bounded excerpt from an archived tool result for use in a later turn.
 

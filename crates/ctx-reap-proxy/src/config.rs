@@ -47,6 +47,9 @@ pub struct Epochs {
     pub outline_sources: bool,
     pub outline_max_source_bytes: usize,
     pub outline_max_parse_ms: u64,
+    /// sends other archived outputs as summaries of their exact first, last and
+    /// failure lines; requires archive_outputs
+    pub summarize_outputs: bool,
     /// offers the ctx_reap_recall tool; requires archive_outputs
     pub recall_tool: bool,
     pub recall_max_scan_bytes: usize,
@@ -101,6 +104,7 @@ impl Default for Epochs {
             database_path: None,
             archive_outputs: false,
             outline_sources: false,
+            summarize_outputs: false,
             outline_max_source_bytes: outline.max_source_bytes,
             outline_max_parse_ms: outline.max_parse_time.as_millis() as u64,
             recall_tool: false,
@@ -129,6 +133,9 @@ impl Epochs {
         }
         if self.outline_sources && !self.archive_outputs {
             return Err("outline_sources requires archive_outputs");
+        }
+        if self.summarize_outputs && !self.archive_outputs {
+            return Err("summarize_outputs requires archive_outputs");
         }
         if self.restore_named_sources && !self.archive_outputs {
             return Err("restore_named_sources requires archive_outputs");
