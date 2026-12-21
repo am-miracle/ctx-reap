@@ -14,6 +14,7 @@ archive_outputs = false # keep each output a receipt replaces, referenced by the
 outline_sources = false # send archived Python, TypeScript and Rust files as outlines with bodies elided; requires archive_outputs
 outline_max_source_bytes = 524288
 outline_max_parse_ms = 50
+summarize_outputs = false # send other archived outputs as their exact first, last and failure lines; requires archive_outputs
 recall_tool = false # offer ctx_reap_recall(ref_id, grep_pattern) on Chat Completions and answer it locally; requires archive_outputs
 recall_max_scan_bytes = 1048576
 recall_max_lines = 200

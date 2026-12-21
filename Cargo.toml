@@ -12,6 +12,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["arbitrary_precision", "preserve_order"] }
 ctx-reap-core = { path = "crates/ctx-reap-core" }
 ctx-reap-store = { path = "crates/ctx-reap-store" }
+ctx-reap-summarizer = { path = "crates/ctx-reap-summarizer" }
 
 [profile.release]
 strip = true

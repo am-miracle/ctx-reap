@@ -124,6 +124,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 projector: Projector::new(store, policy, advance)
                     .archive_outputs(epochs.archive_outputs)
                     .outline_sources(epochs.outline_limits())
+                    .summarize_outputs(epochs.summarize_outputs)
                     .warm_advances(epochs.warm_advances)
                     .restore_named_sources(epochs.restore_tokens()),
                 owner_key,
@@ -515,6 +516,7 @@ async fn project_body(
             exchanges = advance.exchanges,
             saved_tokens = advance.saved_tokens,
             deferred = projection.warm.is_some(),
+            summaries = projection.summaries,
             "advanced epoch"
         );
     }
@@ -608,9 +610,15 @@ impl Warmup {
             pending,
         } = self;
         let branch = branch.0;
+        let summaries = pending.summaries();
         match tokio::task::spawn_blocking(move || epochs.projector.commit(pending)).await {
             Ok(Ok(epoch)) => {
-                tracing::info!(branch, epoch = epoch.0, "committed the warmed advance")
+                tracing::info!(
+                    branch,
+                    epoch = epoch.0,
+                    summaries,
+                    "committed the warmed advance"
+                )
             }
             Ok(Err(err)) => {
                 tracing::warn!(branch, %err, "the warmed advance was not committed");

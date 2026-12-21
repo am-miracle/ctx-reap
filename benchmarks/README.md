@@ -41,6 +41,7 @@ Every value is a four-digit number that occurs once in the session. An answer co
 - **Warm-ups:** requests that cached the new prefix after an advance with `--warm-advances`, from the proxy log.
 - **Estimated cost:** with `--price-input`, `--price-cached` and `--price-output` in US dollars per million tokens. It counts uncached input, cached input and output tokens for every request, including warm-ups, whose usage the proxy logs. Check the provider's current prices.
 - **Messages with restored sources:** user messages that `restore_named_sources` extended, from the proxy log. It is on by default with compaction on; `--no-restore-sources` turns it off.
+- **Outputs sent as summaries:** archived outputs that `summarize_outputs` sent as their exact first, last and failure lines, from the proxy's `advanced epoch` and `committed the warmed advance` log lines, so a warmed advance that is never committed is not counted. It is off unless `--summarize-outputs` is passed.
 - **Recalls:** `ctx_reap_recall` calls the proxy answered, from its `answered recall` log lines, by outcome. These never reach the client, so tool rounds alone cannot show them.
 
 ## Limits of the default setup
