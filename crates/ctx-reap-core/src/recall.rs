@@ -208,6 +208,11 @@ pub fn recall_tool(protocol: Protocol) -> Value {
             "description": DESCRIPTION,
             "parameters": parameters()
         }),
+        Protocol::Messages => json!({
+            "name": RECALL_TOOL,
+            "description": DESCRIPTION,
+            "input_schema": parameters()
+        }),
     }
 }
 

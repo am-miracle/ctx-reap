@@ -10,11 +10,15 @@ python3 benchmarks/run.py --reads 40 --high-watermark 14000 --low-watermark 8400
 python3 benchmarks/run.py --upstream https://api.openai.com/v1 --model gpt-4.1-mini \
     --api-key-env OPENAI_API_KEY --reads 40 --sessions 18 --high-watermark 14000 --low-watermark 5600 \
     --min-reduction 2000 --cached-cost 25 --price-input 0.40 --price-cached 0.10 --price-output 1.60
+python3 benchmarks/run.py --protocol messages --upstream https://api.anthropic.com/v1 \
+    --model claude-haiku-5-5 --api-key-env ANTHROPIC_API_KEY
 ```
+
+`--protocol messages` sends the same sessions as Anthropic Messages requests, with the system prompt in `system`, parallel results in one user message, and the key in `x-api-key`. Prompt tokens then include cache reads and writes, and cached tokens are cache reads.
 
 `--arms on` runs only the compaction-on arm, for comparing settings that do not affect the off arm, such as `--no-recall`, which removes `ctx_reap_recall`.
 
-The script builds `target/release/ctx-reap` (or uses `--binary`). For each arm it starts the proxy on a free port with its own temporary database. It then replays the sessions over streaming Chat Completions and writes `summary.md`, `summary.json`, `sessions.json` and the proxy logs to `benchmarks/results/<time>-<model>/`. Repeats alternate the order of the arms.
+The script builds `target/release/ctx-reap` (or uses `--binary`). For each arm it starts the proxy on a free port with its own temporary database. It then replays the sessions over streaming Chat Completions, or Messages with `--protocol messages`, and writes `summary.md`, `summary.json`, `sessions.json` and the proxy logs to `benchmarks/results/<time>-<model>/`. Repeats alternate the order of the arms.
 
 ## Workload
 

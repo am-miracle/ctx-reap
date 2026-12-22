@@ -1,7 +1,7 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{Policy, Protocol, compact_chat_messages, compact_responses_input};
+use crate::{Policy, Protocol, compact_chat_messages, compact_messages, compact_responses_input};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -24,6 +24,7 @@ pub fn compact_json(request_json: &str) -> serde_json::Result<String> {
     let result = match request.protocol {
         Protocol::ChatCompletions => compact_chat_messages(&mut request.items, policy),
         Protocol::Responses => compact_responses_input(&mut request.items, policy),
+        Protocol::Messages => compact_messages(&mut request.items, policy),
     };
 
     serde_json::to_string(&json!({

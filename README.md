@@ -1,6 +1,6 @@
 # ctx-reap
 
-ctx-reap is a local Rust proxy for OpenAI-compatible APIs. It reduces the tool output that long-running agents resend on every request. Once an older tool exchange is complete, ctx-reap can replace a large output with a short receipt in the request it forwards. Recent tool outputs stay available to the model, the client keeps its original history, and responses can still stream.
+ctx-reap is a local Rust proxy for OpenAI-compatible APIs and the Anthropic Messages API. It reduces the tool output that long-running agents resend on every request. Once an older tool exchange is complete, ctx-reap can replace a large output with a short receipt in the request it forwards. Recent tool outputs stay available to the model, the client keeps its original history, and responses can still stream.
 
 ## Quickstart
 
@@ -35,7 +35,7 @@ The [Python SDK example](examples/) makes a streaming request through the proxy.
 | `closed_exchanges` | Compact eligible outputs on each request. Use this to try the proxy without persistent state. |
 | `epochs` | Keep a stable projection of the conversation in SQLite and compact at boundaries so requests can reuse the provider's cached prefix between advances. |
 
-Compaction applies to Chat Completions and Responses requests that carry their history. Responses requests chained with `previous_response_id` pass through. By default, outputs under 1 KiB and outputs in the most recent completed tool exchange are kept intact.
+Compaction applies to Chat Completions, Responses and Anthropic Messages requests that carry their history. Responses requests chained with `previous_response_id` pass through. By default, outputs under 1 KiB and outputs in the most recent completed tool exchange are kept intact.
 
 Compaction can reduce input tokens. Changing an older part of the prompt can also invalidate the provider's cached prefix, so the effect on cost and latency depends on cache hits. See the [benchmarks](benchmarks/) for measurements and a reproducible workload.
 
@@ -47,7 +47,7 @@ In epoch mode, set `archive_outputs = true` under `[collection.epochs]` to save 
 | --- | --- |
 | `outline_sources` | Keep the declarations of eligible Python, TypeScript, and Rust source files and mark where bodies were omitted. |
 | `summarize_outputs` | Keep numbered excerpts from logs, test runs, and other outputs using opening, closing, and failure lines. |
-| `recall_tool` | Let the model retrieve matching lines from archived outputs. Available on eligible Chat Completions requests. |
+| `recall_tool` | Let the model retrieve matching lines from archived outputs. Available on eligible Chat Completions and Anthropic Messages requests. |
 | `restore_named_sources` | Restore archived source when a new user message names its path. |
 
 See the [reference](REFERENCE.md) for epoch triggers, storage and retention, eligibility rules, and configuration details.

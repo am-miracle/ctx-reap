@@ -1,12 +1,14 @@
-//! compacts tool results in chat and responses histories
+//! compacts tool results in chat, responses and messages histories
 
 mod binding;
+mod messages;
 pub mod outline;
 pub mod projection;
 pub mod recall;
 
 pub use binding::compact_json;
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use serde_json::{Value, json};
@@ -39,21 +41,58 @@ enum Item<'a> {
 pub enum Protocol {
     ChatCompletions,
     Responses,
+    /// Anthropic Messages, whose user messages are split into one item per tool result
+    Messages,
 }
 
 impl Protocol {
     /// request field holding the history
     pub fn items_field(self) -> &'static str {
         match self {
-            Self::ChatCompletions => "messages",
+            Self::ChatCompletions | Self::Messages => "messages",
             Self::Responses => "input",
         }
     }
 
-    fn output_field(self) -> &'static str {
+    /// how many items the core sees in `history`, which is where the message a
+    /// response delivers will sit; a Messages user message counts once per tool result
+    pub fn history_len(self, history: &[Value]) -> usize {
         match self {
-            Self::ChatCompletions => "content",
-            Self::Responses => "output",
+            Self::ChatCompletions | Self::Responses => history.len(),
+            Self::Messages => messages::item_count(history),
+        }
+    }
+
+    /// the item's tool output text; a Messages result made only of text blocks has
+    /// them joined by line breaks, and one holding anything else has none
+    fn output(self, item: &Value) -> Option<Cow<'_, str>> {
+        match self {
+            Self::ChatCompletions => item["content"].as_str().map(Cow::Borrowed),
+            Self::Responses => item["output"].as_str().map(Cow::Borrowed),
+            Self::Messages => {
+                let content = &item["content"][0]["content"];
+                if let Some(text) = content.as_str() {
+                    return Some(Cow::Borrowed(text));
+                }
+                let texts = content
+                    .as_array()?
+                    .iter()
+                    .map(|block| (block["type"] == "text").then(|| block["text"].as_str())?)
+                    .collect::<Option<Vec<_>>>()?;
+                match texts.as_slice() {
+                    [] => None,
+                    [text] => Some(Cow::Borrowed(*text)),
+                    _ => Some(Cow::Owned(texts.join("\n"))),
+                }
+            }
+        }
+    }
+
+    fn set_output(self, item: &mut Value, text: String) {
+        match self {
+            Self::ChatCompletions => item["content"] = json!(text),
+            Self::Responses => item["output"] = json!(text),
+            Self::Messages => item["content"][0]["content"] = json!(text),
         }
     }
 
@@ -61,6 +100,7 @@ impl Protocol {
         match self {
             Self::ChatCompletions => classify_chat(item),
             Self::Responses => classify_responses(item),
+            Self::Messages => classify_messages(item),
         }
     }
 }
@@ -74,6 +114,19 @@ pub fn compact_chat_messages(messages: &mut [Value], policy: Policy) -> Compacti
 /// reasoning and hosted tool items do not open or close an exchange
 pub fn compact_responses_input(items: &mut [Value], policy: Policy) -> Compaction {
     compact(items, policy, Protocol::Responses)
+}
+
+/// compacts tool results in an Anthropic Messages `messages` array; text a client
+/// appends after the results in a user message does not open a new exchange
+pub fn compact_messages(messages: &mut Vec<Value>, policy: Policy) -> Compaction {
+    let (mut items, layout) = messages::split(messages);
+    let layout_len = items.len();
+    let compaction = compact(&mut items, policy, Protocol::Messages);
+    if compaction.receipts > 0 {
+        *messages = messages::join(items, &vec![1; layout_len], &layout)
+            .expect("compaction keeps one item per position");
+    }
+    compaction
 }
 
 fn classify_chat(message: &Value) -> Item<'_> {
@@ -106,7 +159,7 @@ fn classify_chat(message: &Value) -> Item<'_> {
 }
 
 /// the arguments of the call whose output is `items[position]`
-fn call_arguments(items: &[Value], protocol: Protocol, position: usize) -> Option<&str> {
+fn call_arguments(items: &[Value], protocol: Protocol, position: usize) -> Option<Cow<'_, str>> {
     let Item::Output(id) = protocol.classify(items.get(position)?) else {
         return None;
     };
@@ -118,18 +171,56 @@ fn call_arguments(items: &[Value], protocol: Protocol, position: usize) -> Optio
                 .as_array()?
                 .iter()
                 .find(|call| call["id"] == id)
-                .and_then(|call| call["function"]["arguments"].as_str()),
+                .and_then(|call| call["function"]["arguments"].as_str())
+                .map(Cow::Borrowed),
             Protocol::Responses => {
                 if item["call_id"] != id {
                     return None;
                 }
                 match item["type"].as_str()? {
-                    "function_call" => item["arguments"].as_str(),
-                    "custom_tool_call" => item["input"].as_str(),
+                    "function_call" => item["arguments"].as_str().map(Cow::Borrowed),
+                    "custom_tool_call" => item["input"].as_str().map(Cow::Borrowed),
                     _ => None,
                 }
             }
+            Protocol::Messages => item["content"]
+                .as_array()?
+                .iter()
+                .find(|block| block["type"] == "tool_use" && block["id"] == id)
+                .map(|block| Cow::Owned(block["input"].to_string())),
         })
+}
+
+fn classify_messages(message: &Value) -> Item<'_> {
+    let blocks = message["content"].as_array().map_or(&[][..], Vec::as_slice);
+    match message["role"].as_str() {
+        Some("assistant") => {
+            let calls: Vec<&str> = blocks
+                .iter()
+                .filter(|block| block["type"] == "tool_use")
+                .filter_map(|block| block["id"].as_str())
+                .collect();
+            let text = |text: &Value| text.as_str().is_some_and(|text| !text.trim().is_empty());
+            if !calls.is_empty() {
+                Item::Calls(calls)
+            } else if text(&message["content"])
+                || blocks
+                    .iter()
+                    .any(|block| block["type"] == "text" && text(&block["text"]))
+            {
+                Item::Answer
+            } else {
+                Item::Other
+            }
+        }
+        Some("user") => match blocks.first() {
+            Some(block) if block["type"] == "tool_result" => block["tool_use_id"]
+                .as_str()
+                .map_or(Item::Other, Item::Output),
+            _ => Item::Boundary,
+        },
+        _ => Item::Other,
+    }
 }
 
 fn classify_responses(item: &Value) -> Item<'_> {
@@ -218,8 +309,8 @@ fn closed_exchanges(items: &[Value], protocol: Protocol) -> Vec<Exchange> {
 }
 
 /// the item's tool output, if it is large enough to replace with a receipt
-fn compactable_output(item: &Value, protocol: Protocol, policy: Policy) -> Option<&str> {
-    let text = item[protocol.output_field()].as_str()?;
+fn compactable_output(item: &Value, protocol: Protocol, policy: Policy) -> Option<Cow<'_, str>> {
+    let text = protocol.output(item)?;
     (text.len() >= policy.min_output_bytes && !text.starts_with(RECEIPT_PREFIX)).then_some(text)
 }
 
@@ -232,7 +323,7 @@ fn with_receipt(
 ) -> Option<(Value, usize)> {
     let omitted = output_bytes.checked_sub(receipt.len()).filter(|&n| n > 0)?;
     let mut compacted = item.clone();
-    compacted[protocol.output_field()] = json!(receipt);
+    protocol.set_output(&mut compacted, receipt);
     Some((compacted, omitted))
 }
 
@@ -450,6 +541,117 @@ mod tests {
         assert_eq!(items[5]["output"], receipt(output.len(), None, false));
         assert_eq!(items[5]["call_id"], "call_2");
         assert_eq!(items[9]["output"], output);
+    }
+
+    fn tool_result(id: &str, content: Value) -> Value {
+        json!({"type": "tool_result", "tool_use_id": id, "content": content})
+    }
+
+    fn tool_use(id: &str) -> Value {
+        json!({"type": "tool_use", "id": id, "name": "read_file", "input": {"path": "a.txt"}})
+    }
+
+    #[test]
+    fn compacts_parallel_messages_results_and_keeps_the_rest_of_the_turn() {
+        let output = "file contents ".repeat(100);
+        let reminder = json!({"type": "text", "text": "<system-reminder>todo list is empty</system-reminder>"});
+        let mut messages = vec![
+            json!({"role": "user", "content": "Read both files"}),
+            json!({"role": "assistant", "content": [
+                {"type": "thinking", "thinking": "Both.", "signature": "sig"},
+                {"type": "text", "text": "Reading."},
+                tool_use("a"),
+                tool_use("b"),
+            ]}),
+            json!({"role": "user", "content": [
+                tool_result("a", json!(output)),
+                {"type": "tool_result", "tool_use_id": "b", "content": [{"type": "text", "text": output}], "is_error": true, "cache_control": {"type": "ephemeral"}},
+                reminder,
+            ]}),
+            json!({"role": "assistant", "content": [{"type": "text", "text": "Done"}]}),
+            json!({"role": "user", "content": "Next"}),
+        ];
+        let original = messages.clone();
+
+        assert_eq!(compact_messages(&mut messages, policy(0)).receipts, 2);
+
+        let receipt = receipt(output.len(), None, false);
+        assert_eq!(messages.len(), original.len());
+        assert_eq!(messages[1], original[1]);
+        let results = messages[2]["content"].as_array().unwrap();
+        assert_eq!(results.len(), 3);
+        assert_eq!(results[0], tool_result("a", json!(receipt)));
+        assert_eq!(results[1]["content"], receipt);
+        assert_eq!(results[1]["is_error"], true);
+        assert_eq!(results[1]["cache_control"], json!({"type": "ephemeral"}));
+        assert_eq!(results[2], reminder);
+        assert_eq!(messages[3..], original[3..]);
+    }
+
+    #[test]
+    fn keeps_messages_results_that_hold_more_than_text_or_are_still_open() {
+        let output = "file contents ".repeat(100);
+        let image = json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AA=="}});
+        let mut messages = vec![
+            json!({"role": "assistant", "content": [tool_use("a")]}),
+            json!({"role": "user", "content": [tool_result("a", json!(output))]}),
+            json!({"role": "assistant", "content": [
+                {"type": "server_tool_use", "id": "s", "name": "web_search", "input": {}},
+                {"type": "web_search_tool_result", "tool_use_id": "s", "content": []},
+                {"type": "text", "text": "Found it"},
+            ]}),
+            json!({"role": "assistant", "content": [tool_use("b"), tool_use("c")]}),
+            json!({"role": "user", "content": [
+                tool_result("b", json!([{"type": "text", "text": output}, image])),
+                tool_result("c", json!([{"type": "text", "text": output}, {"type": "text", "text": output}])),
+            ]}),
+            json!({"role": "assistant", "content": "Done"}),
+            json!({"role": "assistant", "content": [tool_use("d")]}),
+            json!({"role": "user", "content": [tool_result("d", json!(output))]}),
+        ];
+        let original = messages.clone();
+
+        assert_eq!(compact_messages(&mut messages, policy(0)).receipts, 2);
+        assert_eq!(
+            messages[1]["content"][0]["content"],
+            receipt(output.len(), None, false)
+        );
+        assert_eq!(messages[2..4], original[2..4]);
+        assert_eq!(messages[4]["content"][0], original[4]["content"][0]);
+        assert_eq!(
+            messages[4]["content"][1]["content"],
+            receipt(2 * output.len() + 1, None, false)
+        );
+        assert_eq!(messages[5..], original[5..]);
+    }
+
+    #[test]
+    fn a_messages_user_turn_interrupts_an_exchange() {
+        let output = "file contents ".repeat(100);
+        let mut messages = vec![
+            json!({"role": "assistant", "content": [tool_use("a")]}),
+            json!({"role": "user", "content": "Stop"}),
+            json!({"role": "user", "content": [tool_result("a", json!(output))]}),
+            json!({"role": "assistant", "content": "Stopped"}),
+        ];
+        let original = messages.clone();
+
+        assert_eq!(compact_messages(&mut messages, policy(0)).receipts, 0);
+        assert_eq!(messages, original);
+    }
+
+    #[test]
+    fn messages_call_arguments_are_the_serialized_input() {
+        let (items, _) = messages::split(&[
+            json!({"role": "assistant", "content": [tool_use("a"), tool_use("b")]}),
+            json!({"role": "user", "content": [tool_result("a", json!("x")), tool_result("b", json!("y"))]}),
+        ]);
+
+        assert_eq!(
+            call_arguments(&items, Protocol::Messages, 2).as_deref(),
+            Some(r#"{"path":"a.txt"}"#)
+        );
+        assert_eq!(call_arguments(&items, Protocol::Messages, 0), None);
     }
 
     #[test]

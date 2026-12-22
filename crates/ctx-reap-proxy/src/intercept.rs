@@ -1,5 +1,7 @@
 //! answers ctx_reap_recall calls locally so the client sees only its own tools
 
+mod messages;
+
 use std::collections::BTreeMap;
 use std::io;
 use std::sync::Arc;
@@ -9,6 +11,7 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     response::Response,
 };
+use ctx_reap_core::Protocol;
 use ctx_reap_core::projection::{Owner, RefId};
 use ctx_reap_core::recall::RECALL_TOOL;
 use futures_util::{Stream, StreamExt};
@@ -16,10 +19,11 @@ use reqwest::{Client, Url};
 use serde_json::{Map, Value, json};
 use tokio::sync::mpsc;
 
-use crate::{Epochs, Projected, calibrate, error};
+use crate::{Epochs, Projected, calibrate, error, usage};
 
-/// a Chat Completions request that was offered the recall tool
+/// a Chat Completions or Messages request that was offered the recall tool
 pub(crate) struct Session {
+    pub protocol: Protocol,
     pub client: Client,
     pub url: Url,
     /// the forwarded request headers, reused for continuations
@@ -51,7 +55,7 @@ impl Rounds {
         }
         // later rounds re-send the prompt, so only the first measures the estimate
         if self.round == 0
-            && let Some(prompt_tokens) = usage["prompt_tokens"].as_u64()
+            && let Some(prompt_tokens) = usage::prompt_tokens(usage)
         {
             calibrate(
                 Arc::clone(&session.epochs),
@@ -79,30 +83,49 @@ impl Rounds {
 
 impl Session {
     pub(crate) async fn respond(self, first: reqwest::Response, headers: HeaderMap) -> Response {
-        if self.payload["stream"] == true {
-            stream(self, first, headers)
-        } else {
-            complete(self, first, headers).await
+        match (self.protocol, self.payload["stream"] == true) {
+            (Protocol::Messages, true) => messages::stream(self, first, headers),
+            (Protocol::Messages, false) => messages::complete(self, first, headers).await,
+            (_, true) => stream(self, first, headers),
+            (_, false) => complete(self, first, headers).await,
         }
     }
 
     async fn answer(&self, calls: &[Value], round: usize) -> Vec<Value> {
+        let calls = calls
+            .iter()
+            .map(|call| {
+                let arguments = call["function"]["arguments"].as_str().unwrap_or_default();
+                (call["id"].clone(), arguments.to_owned())
+            })
+            .collect();
+        self.answer_calls(calls, round)
+            .await
+            .into_iter()
+            .map(|(id, content)| json!({"role": "tool", "tool_call_id": id, "content": content}))
+            .collect()
+    }
+
+    /// the result text for each `(call id, arguments)`, in order
+    async fn answer_calls(
+        &self,
+        calls: Vec<(Value, String)>,
+        round: usize,
+    ) -> Vec<(Value, String)> {
         let epochs = Arc::clone(&self.epochs);
         let (owner, branch) = (self.owner, self.projected.branch);
-        let calls = calls.to_vec();
         let answered = tokio::task::spawn_blocking(move || {
             calls
-                .iter()
-                .map(|call| {
-                    let arguments = call["function"]["arguments"].as_str().unwrap_or_default();
+                .into_iter()
+                .map(|(id, arguments)| {
                     let answer = epochs.projector.answer_recall(
                         &owner,
                         branch,
-                        arguments,
+                        &arguments,
                         round,
                         &epochs.limits,
                     );
-                    let ref_id = serde_json::from_str::<Value>(arguments)
+                    let ref_id = serde_json::from_str::<Value>(&arguments)
                         .ok()
                         .and_then(|args| args["ref_id"].as_str().and_then(RefId::parse));
                     tracing::info!(
@@ -113,7 +136,7 @@ impl Session {
                         result_bytes = answer.content.len(),
                         "answered recall"
                     );
-                    json!({"role": "tool", "tool_call_id": call["id"], "content": answer.content})
+                    (id, answer.content)
                 })
                 .collect::<Vec<_>>()
         })
@@ -137,7 +160,10 @@ impl Session {
         }
         // with the recall budget spent, the continuation must answer in text
         if round >= self.epochs.limits.max_rounds {
-            self.payload["tool_choice"] = json!("none");
+            self.payload["tool_choice"] = match self.protocol {
+                Protocol::Messages => json!({"type": "none"}),
+                Protocol::ChatCompletions | Protocol::Responses => json!("none"),
+            };
         }
         let sent = self
             .client
