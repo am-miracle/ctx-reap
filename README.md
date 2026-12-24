@@ -1,61 +1,100 @@
-# ctx-reap
+<h1 align="center">ctx-reap</h1>
 
-ctx-reap is a local Rust proxy for OpenAI-compatible APIs and the Anthropic Messages API. It reduces the tool output that long-running agents resend on every request. Once an older tool exchange is complete, ctx-reap can replace a large output with a short receipt in the request it forwards. Recent tool outputs stay available to the model, the client keeps its original history, and responses can still stream.
+<p align="center"><strong>Smaller prompts for long-running agents.</strong></p>
+
+<p align="center">
+  A local Rust proxy that replaces bulky tool output from completed exchanges with compact receipts.
+</p>
+
+<p align="center">
+  <a href="#quickstart"><strong>Quickstart</strong></a> ·
+  <a href="#choose-a-mode">Modes</a> ·
+  <a href="#benchmark-snapshot">Benchmarks</a> ·
+  <a href="REFERENCE.md">Reference</a> ·
+  <a href="#native-bindings">Bindings</a>
+</p>
+
+```mermaid
+flowchart LR
+    agent["AGENT HISTORY<br/>Old logs and file reads<br/>+ recent context"]
+    proxy["ctx-reap<br/>Compact eligible results"]
+    upstream["UPSTREAM REQUEST<br/>Short receipts<br/>+ recent context"]
+
+    agent --> proxy --> upstream
+
+    classDef history fill:#172235,stroke:#61758f,color:#f2f6fc
+    classDef compact fill:#164e63,stroke:#22d3ee,color:#ecfeff
+    class agent,upstream history
+    class proxy compact
+```
+
+Your client keeps its full history. ctx-reap rewrites the forwarded request and relays the provider’s response, including streams. It supports **OpenAI Chat Completions**, **OpenAI Responses**, and **Anthropic Messages**. Responses requests that use `previous_response_id` pass through.
 
 ## Quickstart
 
-1. From the repository root, copy the [sample configuration](ctx-reap.toml).
+**1. Enable compaction.** From the repository root, copy the [sample config](ctx-reap.toml). In the copy, change `mode` under `[collection]` from `"off"` to `"closed_exchanges"`.
 
-   ```sh
-   cp ctx-reap.toml ctx-reap.local.toml
-   ```
+```sh
+cp ctx-reap.toml ctx-reap.local.toml
+```
 
-2. In the copy, change the mode under `[collection]` to `"closed_exchanges"`. The sample ships with compaction off.
+```toml
+[collection]
+mode = "closed_exchanges"
+```
 
-   ```toml
-   [collection]
-   mode = "closed_exchanges"
-   ```
+**2. Start the proxy.**
 
-3. Start the proxy.
+```sh
+CTX_REAP_CONFIG=ctx-reap.local.toml cargo run --bin ctx-reap
+```
 
-   ```sh
-   CTX_REAP_CONFIG=ctx-reap.local.toml cargo run --bin ctx-reap
-   ```
+**3. Point your SDK at the proxy.** Keep using your provider’s API key.
 
-Point your SDK or agent at `http://127.0.0.1:8080/v1` and keep using your provider's API key. The proxy forwards the authorization header. The sample uses OpenAI as the upstream. To use a different OpenAI-compatible provider, edit `upstream_base_url` in your config.
+| Client | SDK `base_url` | Proxy `upstream_base_url` |
+| :--- | :--- | :--- |
+| OpenAI SDK | `http://127.0.0.1:8080/v1` | `https://api.openai.com/v1` (sample default) |
+| Anthropic SDK | `http://127.0.0.1:8080` | `https://api.anthropic.com/v1` |
 
-The [Python SDK example](examples/) makes a streaming request through the proxy. To see compaction on an agent run, look for `compacted request` in the proxy log or a positive `x-ctx-reap-receipts` response header after an older, completed exchange with a large tool output.
+Try the [streaming Python example](examples/). On an agent run with older, completed tool exchanges, a `compacted request` log entry or a positive `x-ctx-reap-receipts` response header confirms that compaction ran.
 
 ## Choose a mode
 
-| `collection.mode` | Behavior |
-| --- | --- |
-| `off` | Forward requests without compaction. |
-| `closed_exchanges` | Compact eligible outputs on each request. Use this to try the proxy without persistent state. |
-| `epochs` | Keep a stable projection of the conversation in SQLite and compact at boundaries so requests can reuse the provider's cached prefix between advances. |
+| Mode | When to use it |
+| :--- | :--- |
+| `off` | Forward the full history. |
+| `closed_exchanges` | Compact eligible outputs on each request without persistent state. |
+| `epochs` | Keep a stable projection in SQLite between compactions so the provider can reuse its cached prefix. |
 
-Compaction applies to Chat Completions, Responses and Anthropic Messages requests that carry their history. Responses requests chained with `previous_response_id` pass through. By default, outputs under 1 KiB and outputs in the most recent completed tool exchange are kept intact.
+By default, ctx-reap keeps outputs under 1 KiB and preserves the most recent completed tool exchange.
 
-Compaction can reduce input tokens. Changing an older part of the prompt can also invalidate the provider's cached prefix, so the effect on cost and latency depends on cache hits. See the [benchmarks](benchmarks/) for measurements and a reproducible workload.
+### Keep details available
 
-## Recover compacted output
+In epoch mode, set `archive_outputs = true` under `[collection.epochs]` to keep original tool outputs in local SQLite. Protect the database as you would the client’s history.
 
-In epoch mode, set `archive_outputs = true` under `[collection.epochs]` to save the original tool outputs in the local SQLite database. Protect that database as you would the client's history. Archiving also enables these options.
+| Option | What the model can see |
+| :--- | :--- |
+| `outline_sources` | Declarations from eligible Python, TypeScript, and Rust files, with markers for omitted bodies. |
+| `summarize_outputs` | Numbered excerpts from the opening, closing, and failure lines of older outputs. |
+| `recall_tool` | Matching lines retrieved from the archive on eligible Chat Completions and Messages requests. |
+| `restore_named_sources` | Archived source added when a new user message names its path. |
 
-| Setting | Behavior |
-| --- | --- |
-| `outline_sources` | Keep the declarations of eligible Python, TypeScript, and Rust source files and mark where bodies were omitted. |
-| `summarize_outputs` | Keep numbered excerpts from logs, test runs, and other outputs using opening, closing, and failure lines. |
-| `recall_tool` | Let the model retrieve matching lines from archived outputs. Available on eligible Chat Completions and Anthropic Messages requests. |
-| `restore_named_sources` | Restore archived source when a new user message names its path. |
+See the [reference](REFERENCE.md) for eligibility, cache behavior, storage, and tuning.
 
-See the [reference](REFERENCE.md) for epoch triggers, storage and retention, eligibility rules, and configuration details.
+## Benchmark snapshot
+
+| Six scripted sessions | Compaction off | Compaction on |
+| :--- | ---: | ---: |
+| Total input tokens | 3.31M | **2.36M · 29% fewer** |
+| Task accuracy | 83% | 83% |
+| p99 time to first token | 23.5 s | 100.4 s |
+
+In this local Qwen2.5 3B run on llama.cpp, smaller prompts came with higher tail latency. Rewriting older context can invalidate part of the provider’s prompt cache. See the [raw run](benchmarks/results/20261215-155725-qwen2.5-3b-llamacpp/summary.md) and [benchmark workload](benchmarks/).
 
 ## Native bindings
 
-The [Python](bindings/python/) and [Node.js](bindings/node/) bindings expose stateless closed-exchange compaction through `compact(request_json)`. See the [binding API and release checks](REFERENCE.md#native-bindings).
+[Python](bindings/python/) and [Node.js](bindings/node/) expose stateless compaction through `compact(request_json)`. See the [binding API and release checks](REFERENCE.md#native-bindings).
 
 ## Development
 
-Run the Rust tests with `cargo test --workspace`. See the [repository layout](REFERENCE.md#repository-layout) for the crates and bindings.
+Run `cargo test --workspace`. See the [repository layout](REFERENCE.md#repository-layout) for the crates and bindings.
