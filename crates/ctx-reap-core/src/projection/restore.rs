@@ -19,6 +19,7 @@ pub fn user_text(item: &Value, protocol: Protocol) -> Option<String> {
     let is_message = match protocol {
         Protocol::ChatCompletions => true,
         Protocol::Responses => item["type"].as_str().is_none_or(|kind| kind == "message"),
+        Protocol::Messages => !crate::messages::returns_tool_results(item),
     };
     if !is_message || item["role"] != "user" {
         return None;
@@ -39,6 +40,16 @@ pub fn user_text(item: &Value, protocol: Protocol) -> Option<String> {
 /// the user message with `text` appended after its own content
 pub fn append_text(item: &Value, protocol: Protocol, text: &str) -> Option<Value> {
     let mut message = item.clone();
+    // a block of its own keeps the user's words apart from what ctx-reap added
+    if protocol == Protocol::Messages
+        && let Some(content) = item["content"].as_str()
+    {
+        message["content"] = json!([
+            {"type": "text", "text": content},
+            {"type": "text", "text": text},
+        ]);
+        return Some(message);
+    }
     match &mut message["content"] {
         Value::String(content) => {
             content.push_str("\n\n");
@@ -46,7 +57,7 @@ pub fn append_text(item: &Value, protocol: Protocol, text: &str) -> Option<Value
         }
         Value::Array(parts) => {
             let kind = match protocol {
-                Protocol::ChatCompletions => "text",
+                Protocol::ChatCompletions | Protocol::Messages => "text",
                 Protocol::Responses => "input_text",
             };
             parts.push(json!({"type": kind, "text": text}));
@@ -306,6 +317,10 @@ mod tests {
         assert_eq!(
             append_text(&parts, Protocol::Responses, "src").unwrap()["content"][1],
             json!({"type": "input_text", "text": "src"})
+        );
+        assert_eq!(
+            append_text(&chat, Protocol::Messages, "src").unwrap()["content"],
+            json!([{"type": "text", "text": "Why?"}, {"type": "text", "text": "src"}])
         );
     }
 }

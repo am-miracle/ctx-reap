@@ -1,11 +1,15 @@
 mod config;
 mod intercept;
+mod sse;
 mod usage;
 
 use std::{
     error::Error,
     io::IsTerminal,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, SystemTime},
 };
 
@@ -35,6 +39,7 @@ use usage::UsageTap;
 
 const CONVERSATION: HeaderName = HeaderName::from_static("x-ctx-reap-conversation");
 const ADVANCE: HeaderName = HeaderName::from_static("x-ctx-reap-advance");
+const API_KEY: HeaderName = HeaderName::from_static("x-api-key");
 
 struct Proxy {
     client: Client,
@@ -63,11 +68,12 @@ struct Report {
     omitted_bytes: usize,
     recalling: Option<Recalling>,
     /// a deferred advance, and the body of the request that caches its projection
-    warm: Option<(Bytes, PendingAdvance)>,
+    warm: Option<(Option<Bytes>, PendingAdvance)>,
 }
 
 /// a projected request that offers the recall tool
 struct Recalling {
+    protocol: Protocol,
     owner: Owner,
     position: usize,
     payload: Value,
@@ -85,6 +91,7 @@ fn protocol_for_route(method: &Method, route: &str) -> Option<Protocol> {
     match (method, route) {
         (&Method::POST, "chat/completions") => Some(Protocol::ChatCompletions),
         (&Method::POST, "responses") => Some(Protocol::Responses),
+        (&Method::POST, "messages") => Some(Protocol::Messages),
         _ => None,
     }
 }
@@ -251,6 +258,7 @@ async fn forward(
             let owner = epochs.owner_key.owner(
                 headers
                     .get(header::AUTHORIZATION)
+                    .or_else(|| headers.get(API_KEY))
                     .map(HeaderValue::as_bytes),
                 conversation.as_ref().map(HeaderValue::as_bytes),
             );
@@ -326,6 +334,7 @@ async fn forward(
         && readable
     {
         let session = intercept::Session {
+            protocol: recalling.protocol,
             client: proxy.client.clone(),
             url,
             headers: continuation_headers,
@@ -340,10 +349,7 @@ async fn forward(
     let stream = upstream.bytes_stream();
     let body = match calibrating {
         Some((epochs, projected)) if readable => {
-            let event_stream = headers
-                .get(header::CONTENT_TYPE)
-                .and_then(|value| value.to_str().ok())
-                .is_some_and(|value| value.starts_with("text/event-stream"));
+            let event_stream = is_event_stream(&headers);
             let mut tap = UsageTap::new(event_stream, move |prompt_tokens| {
                 calibrate(epochs, projected, prompt_tokens);
             });
@@ -423,6 +429,7 @@ fn compact_body(bytes: Bytes, protocol: Protocol, policy: Policy) -> (Bytes, Opt
     let compaction = match protocol {
         Protocol::ChatCompletions => ctx_reap_core::compact_chat_messages(items, policy),
         Protocol::Responses => ctx_reap_core::compact_responses_input(items, policy),
+        Protocol::Messages => ctx_reap_core::compact_messages(items, policy),
     };
     let report = Report {
         projected: None,
@@ -459,14 +466,14 @@ async fn project_body(
         let mut payload = payload;
         // offered from a branch's first request, so the tools section never changes
         // when receipts appear
-        // recall calls are intercepted only in Chat Completions responses
+        // recall calls are intercepted only in Chat Completions and Messages responses
         let offered = epochs.recall
-            && protocol == Protocol::ChatCompletions
+            && matches!(protocol, Protocol::ChatCompletions | Protocol::Messages)
             && offer_recall(&mut payload, protocol);
-        let definitions = Digest::of_definitions(&payload);
+        let definitions = Digest::of_definitions(&payload, protocol);
         let position = payload[protocol.items_field()]
             .as_array()
-            .map_or(0, Vec::len);
+            .map_or(0, |items| protocol.history_len(items));
         let items = payload[protocol.items_field()].take();
         let overhead_tokens = estimate_tokens(std::slice::from_ref(&payload));
         let result = epochs.projector.project(&EpochRequest {
@@ -553,6 +560,7 @@ async fn project_body(
     let bytes = Bytes::from(payload.to_string());
     if offered {
         report.recalling = Some(Recalling {
+            protocol,
             owner,
             position,
             payload,
@@ -562,8 +570,12 @@ async fn project_body(
 }
 
 /// the request with `items` that asks for as little output as the protocol allows,
-/// so the provider processes and caches the prefix
-fn warm_body(payload: &Value, protocol: Protocol, items: Vec<Value>) -> Bytes {
+/// so the provider processes and caches the prefix; `None` when a Messages request
+/// budgets extended thinking, since `max_tokens` must then exceed that budget
+fn warm_body(payload: &Value, protocol: Protocol, items: Vec<Value>) -> Option<Bytes> {
+    if protocol == Protocol::Messages && !payload["thinking"]["budget_tokens"].is_null() {
+        return None;
+    }
     let mut warm = payload.clone();
     warm[protocol.items_field()] = Value::Array(items);
     if let Some(object) = warm.as_object_mut() {
@@ -581,16 +593,20 @@ fn warm_body(payload: &Value, protocol: Protocol, items: Vec<Value>) -> Bytes {
                 object.insert("max_output_tokens".into(), json!(16));
                 object.insert("store".into(), json!(false));
             }
+            Protocol::Messages => {
+                object.insert("max_tokens".into(), json!(1));
+            }
         }
     }
-    Bytes::from(warm.to_string())
+    Some(Bytes::from(warm.to_string()))
 }
 
 struct Warmup {
     client: Client,
     url: Url,
     headers: HeaderMap,
-    body: Bytes,
+    /// `None` when the request cannot be warmed, so the advance only commits
+    body: Option<Bytes>,
     branch: BranchId,
     epochs: Arc<Epochs>,
     pending: PendingAdvance,
@@ -629,6 +645,9 @@ impl Warmup {
                 return;
             }
         }
+        let Some(body) = body else {
+            return;
+        };
         let request = client
             .post(url)
             .headers(headers)
@@ -659,16 +678,43 @@ impl Warmup {
 
 /// commits and warms a deferred advance once the client's response body has been sent
 /// in full, so it never competes with that response for the provider; a non-success,
-/// failed or abandoned response leaves the next request on the cached projection
+/// failed or abandoned response, or a stream that failed in band or ended before its
+/// final event, leaves the next request on the cached projection
 fn with_warmup(response: Response, warmup: Option<Warmup>) -> Response {
     let Some(warmup) = warmup.filter(|_| response.status().is_success()) else {
         return response;
     };
+    let event_stream = is_event_stream(response.headers());
     response.map(|body| {
-        let finished = futures_util::stream::once(warmup.commit_and_send())
-            .filter_map(|()| async { None::<Result<Bytes, axum::Error>> });
-        Body::from_stream(body.into_data_stream().chain(finished))
+        let completed = Arc::new(AtomicBool::new(!event_stream));
+        let seen = Arc::clone(&completed);
+        let mut completion = sse::Completion::default();
+        let data = body.into_data_stream().inspect(move |chunk| {
+            if event_stream && let Ok(bytes) = chunk {
+                completion.feed(bytes);
+                seen.store(completion.completed(), Ordering::Relaxed);
+            }
+        });
+        let finished = futures_util::stream::once(async move {
+            if !completed.load(Ordering::Relaxed) {
+                tracing::info!(
+                    branch = warmup.branch.0,
+                    "an incomplete stream left the advance uncommitted"
+                );
+            } else {
+                warmup.commit_and_send().await;
+            }
+        })
+        .filter_map(|()| async { None::<Result<Bytes, axum::Error>> });
+        Body::from_stream(data.chain(finished))
     })
+}
+
+fn is_event_stream(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.starts_with("text/event-stream"))
 }
 
 fn error(status: StatusCode, message: &str) -> Response {
@@ -1049,6 +1095,475 @@ mod tests {
         response.headers()[name].to_str().unwrap().to_owned()
     }
 
+    fn messages_history(exchanges: usize) -> Value {
+        let messages: Vec<_> = (0..exchanges)
+            .flat_map(|n| {
+                let (a, b) = (format!("a_{n}"), format!("b_{n}"));
+                [
+                    json!({"role": "user", "content": format!("request {n}")}),
+                    json!({"role": "assistant", "content": [
+                        {"type": "tool_use", "id": a, "name": "shell", "input": {"command": "ls"}},
+                        {"type": "tool_use", "id": b, "name": "shell", "input": {"command": "pwd"}},
+                    ]}),
+                    json!({"role": "user", "content": [
+                        {"type": "tool_result", "tool_use_id": a, "content": "tool result ".repeat(40)},
+                        {"type": "tool_result", "tool_use_id": b, "content": "tool result ".repeat(40)},
+                    ]}),
+                    json!({"role": "assistant", "content": [{"type": "text", "text": format!("answer {n}")}]}),
+                ]
+            })
+            .collect();
+        json!({
+            "model": "claude",
+            "max_tokens": 1024,
+            "system": [{"type": "text", "text": "Be brief.", "cache_control": {"type": "ephemeral"}}],
+            "tools": [{"name": "shell", "input_schema": {"type": "object"}}],
+            "messages": messages
+        })
+    }
+
+    async fn send_messages(
+        proxy: &str,
+        body: &Value,
+        api_key: &str,
+        advance: Option<&str>,
+    ) -> reqwest::Response {
+        let mut request = Client::new()
+            .post(format!("{proxy}/v1/messages"))
+            .header(API_KEY, api_key)
+            .header("anthropic-version", "2023-06-01")
+            .body(body.to_string());
+        if let Some(advance) = advance {
+            request = request.header(ADVANCE, advance);
+        }
+        request.send().await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn messages_route_projects_per_api_key() {
+        let (proxy, captured) = epoch_proxy().await;
+        let upstream = |n: usize| captured.lock().unwrap()[n].clone();
+        let body = messages_history(3);
+
+        let advanced = send_messages(&proxy, &body, "key-a", Some("0")).await;
+        assert_eq!(reported(&advanced, "x-ctx-reap-epoch"), "1");
+        assert_eq!(reported(&advanced, "x-ctx-reap-receipts"), "4");
+        let (headers, forwarded) = upstream(0);
+        assert_eq!(headers[API_KEY], "key-a");
+        assert_eq!(headers["anthropic-version"], "2023-06-01");
+        assert_eq!(forwarded["system"], body["system"]);
+        assert_eq!(
+            forwarded["tools"],
+            json!([body["tools"][0], recall_tool(Protocol::Messages)])
+        );
+        let messages = forwarded["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 12);
+        for result in messages[2]["content"].as_array().unwrap() {
+            assert!(
+                result["content"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("[ctx-reap: ")
+            );
+            assert!(result["content"].as_str().unwrap().contains(RECALL_TOOL));
+        }
+        assert_eq!(messages[10], body["messages"][10]);
+
+        let other = send_messages(&proxy, &body, "key-b", None).await;
+        assert_eq!(reported(&other, "x-ctx-reap-epoch"), "0");
+        assert_eq!(upstream(1).1["messages"], body["messages"]);
+
+        let again = send_messages(&proxy, &body, "key-a", None).await;
+        assert_eq!(reported(&again, "x-ctx-reap-epoch"), "1");
+        assert_eq!(upstream(2).1["messages"], forwarded["messages"]);
+    }
+
+    fn message_reply(
+        id: &str,
+        content: Value,
+        stop_reason: &str,
+        input: u64,
+        output: u64,
+    ) -> Reply {
+        Reply::Json(json!({
+            "id": id, "type": "message", "role": "assistant", "model": "claude",
+            "content": content, "stop_reason": stop_reason, "stop_sequence": null,
+            "usage": {"input_tokens": input, "output_tokens": output}
+        }))
+    }
+
+    /// messages_history(3) after an advance that archived the first two exchanges'
+    /// results, a question about them, and their refs
+    async fn archived_messages(proxy: &str, upstream: &Upstream) -> (Value, Vec<RefId>) {
+        let ok = json!([{"type": "text", "text": "ok"}]);
+        upstream.then(message_reply("m0", ok.clone(), "end_turn", 10, 1));
+        send_messages(proxy, &messages_history(3), "key-a", Some("0"))
+            .await
+            .bytes()
+            .await
+            .unwrap();
+        let refs: Vec<RefId> = upstream.body(0)["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|message| message["content"].as_array())
+            .flatten()
+            .filter_map(|block| {
+                let text = block["content"].as_str()?;
+                let start = text.find("ref_id ")? + "ref_id ".len();
+                RefId::parse(text.get(start..start + 32)?)
+            })
+            .collect();
+        assert_eq!(refs.len(), 4);
+        let body = push(
+            &messages_history(3),
+            &[
+                json!({"role": "assistant", "content": ok}),
+                json!({"role": "user", "content": "what did a_0 print?"}),
+            ],
+        );
+        (body, refs)
+    }
+
+    fn recall_use(id: &str, ref_id: &RefId) -> Value {
+        json!({"type": "tool_use", "id": id, "name": RECALL_TOOL,
+               "input": {"ref_id": ref_id.to_string(), "grep_pattern": "tool"}})
+    }
+
+    #[tokio::test]
+    async fn answers_messages_recall_rounds_locally() {
+        let (proxy, upstream) = scripted_proxy(RecallLimits::default()).await;
+        let (body, refs) = archived_messages(&proxy, &upstream).await;
+        let thinking = json!({"type": "thinking", "thinking": "Look it up.", "signature": "sig1"});
+        let recall = recall_use("r1", &refs[0]);
+        let answer = json!([{"type": "text", "text": "It printed tool result."}]);
+        upstream
+            .then(message_reply(
+                "m1",
+                json!([thinking, recall]),
+                "tool_use",
+                100,
+                5,
+            ))
+            .then(message_reply("m2", answer.clone(), "end_turn", 300, 7));
+
+        let response = send_messages(&proxy, &body, "key-a", None).await;
+        let reply: Value = serde_json::from_slice(&response.bytes().await.unwrap()).unwrap();
+
+        assert_eq!(reply["id"], "m1");
+        assert_eq!(reply["content"], answer);
+        assert_eq!(reply["stop_reason"], "end_turn");
+        assert_eq!(
+            reply["usage"],
+            json!({"input_tokens": 400, "output_tokens": 12})
+        );
+        let offered = upstream.body(1);
+        assert_eq!(
+            offered["tools"].as_array().unwrap().last().unwrap(),
+            &recall_tool(Protocol::Messages)
+        );
+        let continued = upstream.body(2);
+        let messages = continued["messages"].as_array().unwrap();
+        let n = messages.len();
+        assert_eq!(n, body["messages"].as_array().unwrap().len() + 2);
+        assert_eq!(
+            messages[n - 2],
+            json!({"role": "assistant", "content": [thinking, recall]})
+        );
+        let result = &messages[n - 1]["content"][0];
+        assert_eq!(result["tool_use_id"], "r1");
+        assert!(
+            result["content"]
+                .as_str()
+                .unwrap()
+                .starts_with("[ctx-reap recall: ")
+        );
+
+        upstream.then(message_reply(
+            "m3",
+            json!([{"type": "text", "text": "ok"}]),
+            "end_turn",
+            10,
+            1,
+        ));
+        let next = push(
+            &body,
+            &[
+                json!({"role": "assistant", "content": reply["content"]}),
+                json!({"role": "user", "content": "thanks"}),
+            ],
+        );
+        send_messages(&proxy, &next, "key-a", None)
+            .await
+            .bytes()
+            .await
+            .unwrap();
+        let replayed = upstream.body(3)["messages"].as_array().unwrap().clone();
+        let at = body["messages"].as_array().unwrap().len();
+        assert_eq!(replayed[at..at + 2], messages[n - 2..]);
+        assert_eq!(
+            replayed[at + 2],
+            json!({"role": "assistant", "content": answer})
+        );
+        assert_eq!(replayed.len(), at + 4);
+    }
+
+    #[tokio::test]
+    async fn a_recall_call_cut_off_by_max_tokens_is_not_answered() {
+        let (proxy, upstream) = scripted_proxy(RecallLimits::default()).await;
+        let (body, refs) = archived_messages(&proxy, &upstream).await;
+        let text = json!({"type": "text", "text": "Let me look"});
+        let mut partial = recall_use("r1", &refs[0]);
+        partial["input"] = json!({});
+        upstream.then(message_reply(
+            "m1",
+            json!([text, partial]),
+            "max_tokens",
+            100,
+            5,
+        ));
+
+        let response = send_messages(&proxy, &body, "key-a", None).await;
+        let reply: Value = serde_json::from_slice(&response.bytes().await.unwrap()).unwrap();
+
+        assert_eq!(upstream.count(), 2);
+        assert_eq!(reply["content"], json!([text]));
+        assert_eq!(reply["stop_reason"], "max_tokens");
+    }
+
+    #[tokio::test]
+    async fn a_truncated_later_round_records_no_unanswered_call() {
+        let (proxy, upstream) = scripted_proxy(RecallLimits::default()).await;
+        let (body, refs) = archived_messages(&proxy, &upstream).await;
+        let text = json!({"type": "text", "text": "It printed"});
+        let mut partial = recall_use("r2", &refs[1]);
+        partial["input"] = json!({});
+        upstream
+            .then(message_reply(
+                "m1",
+                json!([recall_use("r1", &refs[0])]),
+                "tool_use",
+                100,
+                5,
+            ))
+            .then(message_reply(
+                "m2",
+                json!([text, partial]),
+                "max_tokens",
+                300,
+                7,
+            ));
+
+        let response = send_messages(&proxy, &body, "key-a", None).await;
+        let reply: Value = serde_json::from_slice(&response.bytes().await.unwrap()).unwrap();
+        assert_eq!(reply["content"], json!([text]));
+        assert_eq!(upstream.count(), 3);
+
+        upstream.then(message_reply(
+            "m3",
+            json!([{"type": "text", "text": "ok"}]),
+            "end_turn",
+            10,
+            1,
+        ));
+        let next = push(
+            &body,
+            &[
+                json!({"role": "assistant", "content": reply["content"]}),
+                json!({"role": "user", "content": "go on"}),
+            ],
+        );
+        send_messages(&proxy, &next, "key-a", None)
+            .await
+            .bytes()
+            .await
+            .unwrap();
+        let replayed = upstream.last()["messages"].as_array().unwrap().clone();
+        let at = body["messages"].as_array().unwrap().len();
+        assert_eq!(replayed[at]["content"][0]["id"], "r1");
+        assert_eq!(replayed[at + 1]["content"][0]["tool_use_id"], "r1");
+        assert_eq!(
+            replayed[at + 2],
+            json!({"role": "assistant", "content": [text]})
+        );
+        assert_eq!(replayed.len(), at + 4);
+    }
+
+    #[tokio::test]
+    async fn streams_messages_recall_rounds_as_one_message() {
+        let (proxy, upstream) = scripted_proxy(RecallLimits::default()).await;
+        let (mut body, refs) = archived_messages(&proxy, &upstream).await;
+        body["stream"] = json!(true);
+        let start = |id: &str, input: u64| {
+            json!({"type": "message_start", "message": {"id": id, "type": "message", "role": "assistant",
+                   "content": [], "model": "claude", "stop_reason": null,
+                   "usage": {"input_tokens": input, "output_tokens": 1}}})
+        };
+        let block = |index: u64, block: Value| json!({"type": "content_block_start", "index": index, "content_block": block});
+        let delta = |index: u64, delta: Value| json!({"type": "content_block_delta", "index": index, "delta": delta});
+        let stop = |index: u64| json!({"type": "content_block_stop", "index": index});
+        let end = |reason: &str, output: u64| {
+            json!({"type": "message_delta", "delta": {"stop_reason": reason, "stop_sequence": null},
+                   "usage": {"output_tokens": output}})
+        };
+        let arguments = recall_use("r1", &refs[0])["input"].to_string();
+        let (head, rest) = arguments.split_at(15);
+        upstream
+            .then(Reply::Events(vec![
+                start("m1", 100),
+                block(
+                    0,
+                    json!({"type": "thinking", "thinking": "", "signature": ""}),
+                ),
+                delta(0, json!({"type": "thinking_delta", "thinking": "Look "})),
+                delta(0, json!({"type": "thinking_delta", "thinking": "it up."})),
+                delta(0, json!({"type": "signature_delta", "signature": "sig1"})),
+                stop(0),
+                block(1, json!({"type": "text", "text": ""})),
+                delta(1, json!({"type": "text_delta", "text": "Checking. "})),
+                stop(1),
+                block(
+                    2,
+                    json!({"type": "tool_use", "id": "r1", "name": RECALL_TOOL, "input": {}}),
+                ),
+                delta(2, json!({"type": "input_json_delta", "partial_json": head})),
+                delta(2, json!({"type": "input_json_delta", "partial_json": rest})),
+                stop(2),
+                end("tool_use", 5),
+                json!({"type": "message_stop"}),
+            ]))
+            .then(Reply::Events(vec![
+                start("m2", 300),
+                json!({"type": "ping"}),
+                block(0, json!({"type": "text", "text": ""})),
+                delta(0, json!({"type": "text_delta", "text": "Done."})),
+                stop(0),
+                block(
+                    1,
+                    json!({"type": "tool_use", "id": "x", "name": "shell", "input": {}}),
+                ),
+                delta(
+                    1,
+                    json!({"type": "input_json_delta", "partial_json": "{\"command\":\"ls\"}"}),
+                ),
+                stop(1),
+                end("tool_use", 7),
+                json!({"type": "message_stop"}),
+            ]));
+
+        let response = send_messages(&proxy, &body, "key-a", None).await;
+        let text = String::from_utf8(response.bytes().await.unwrap().to_vec()).unwrap();
+
+        assert!(!text.contains(RECALL_TOOL));
+        let events: Vec<Value> = text
+            .split("\n\n")
+            .filter(|event| !event.is_empty())
+            .map(|event| {
+                let (kind, data) = event.split_once('\n').unwrap();
+                let event: Value =
+                    serde_json::from_str(data.strip_prefix("data: ").unwrap()).unwrap();
+                assert_eq!(kind.strip_prefix("event: ").unwrap(), event["type"]);
+                event
+            })
+            .collect();
+        let kinds: Vec<_> = events.iter().map(|e| e["type"].as_str().unwrap()).collect();
+        assert_eq!(kinds.iter().filter(|k| **k == "message_start").count(), 1);
+        assert_eq!(kinds.iter().filter(|k| **k == "message_delta").count(), 1);
+        assert_eq!(kinds.last(), Some(&"message_stop"));
+        let starts: Vec<_> = events
+            .iter()
+            .filter(|e| e["type"] == "content_block_start")
+            .map(|e| {
+                (
+                    e["index"].as_u64().unwrap(),
+                    e["content_block"]["type"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            starts,
+            [(0, "thinking"), (1, "text"), (2, "text"), (3, "tool_use")]
+        );
+        let delta = events
+            .iter()
+            .find(|e| e["type"] == "message_delta")
+            .unwrap();
+        assert_eq!(delta["delta"]["stop_reason"], "tool_use");
+        assert_eq!(delta["usage"]["input_tokens"], 400);
+        assert_eq!(delta["usage"]["output_tokens"], 12);
+
+        let continued = upstream.body(2);
+        let messages = continued["messages"].as_array().unwrap();
+        let n = messages.len();
+        assert_eq!(
+            messages[n - 2],
+            json!({"role": "assistant", "content": [
+                {"type": "thinking", "thinking": "Look it up.", "signature": "sig1"},
+                {"type": "text", "text": "Checking. "},
+                recall_use("r1", &refs[0]),
+            ]})
+        );
+        assert_eq!(messages[n - 1]["content"][0]["tool_use_id"], "r1");
+
+        upstream.then(message_reply(
+            "m3",
+            json!([{"type": "text", "text": "ok"}]),
+            "end_turn",
+            10,
+            1,
+        ));
+        let delivered = json!({"role": "assistant", "content": [
+            {"type": "thinking", "thinking": "Look it up.", "signature": "sig1"},
+            {"type": "text", "text": "Checking. "},
+            {"type": "text", "text": "Done."},
+            {"type": "tool_use", "id": "x", "name": "shell", "input": {"command": "ls"}},
+        ]});
+        let mut next = push(
+            &body,
+            &[
+                delivered,
+                json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": "x", "content": "ok"}]}),
+            ],
+        );
+        next["stream"] = json!(false);
+        send_messages(&proxy, &next, "key-a", None)
+            .await
+            .bytes()
+            .await
+            .unwrap();
+        let replayed = upstream.body(3)["messages"].as_array().unwrap().clone();
+        let at = body["messages"].as_array().unwrap().len();
+        assert_eq!(replayed[at..at + 2], messages[n - 2..]);
+        assert_eq!(
+            replayed[at + 2],
+            json!({"role": "assistant", "content": [
+                {"type": "text", "text": "Done."},
+                {"type": "tool_use", "id": "x", "name": "shell", "input": {"command": "ls"}},
+            ]})
+        );
+        assert_eq!(replayed[at + 3], next["messages"][at + 1]);
+    }
+
+    #[test]
+    fn a_messages_warm_up_asks_for_one_token_unless_thinking_has_a_budget() {
+        let payload =
+            json!({"model": "claude", "max_tokens": 4096, "stream": true, "messages": []});
+        let items = vec![json!({"role": "user", "content": "hi"})];
+
+        let warm: Value = serde_json::from_slice(
+            &warm_body(&payload, Protocol::Messages, items.clone()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            warm,
+            json!({"model": "claude", "max_tokens": 1, "messages": items})
+        );
+
+        let mut thinking = payload.clone();
+        thinking["thinking"] = json!({"type": "enabled", "budget_tokens": 2048});
+        assert_eq!(warm_body(&thinking, Protocol::Messages, items), None);
+    }
+
     #[tokio::test]
     async fn epoch_mode_projects_per_owner_and_conversation() {
         let (proxy, captured) = epoch_proxy().await;
@@ -1196,6 +1711,78 @@ mod tests {
         let limited = send(&proxy, &body, "Bearer a", "c1", None).await;
         assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
         limited.bytes().await.unwrap();
+        let retry = send(&proxy, &body, "Bearer a", "c1", None).await;
+        assert_eq!(reported(&retry, "x-ctx-reap-receipts"), "0");
+        retry.bytes().await.unwrap();
+        for _ in 0..200 {
+            if captured.lock().unwrap().len() == 3 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+
+        assert_eq!(forwarded(1)["messages"], body["messages"]);
+        assert!(!receipt_refs(&forwarded(2)["messages"]).is_empty());
+        assert_eq!(forwarded(2)["max_tokens"], 1);
+    }
+
+    #[tokio::test]
+    async fn an_incomplete_stream_leaves_the_retry_on_the_cached_projection() {
+        let error = "data: {\"error\": {\"message\": \"overloaded\"}}\n\n";
+        let cut_off = "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"partial\"},\"finish_reason\":null}]}\n\n";
+        for (first, marker) in [(error, "overloaded"), (cut_off, "partial")] {
+            incomplete_stream_keeps_the_cached_projection(first, marker).await;
+        }
+    }
+
+    async fn incomplete_stream_keeps_the_cached_projection(first: &'static str, marker: &str) {
+        let (probe, _) = epoch_proxy().await;
+        let mut body = history(3);
+        body["stream"] = json!(true);
+        let estimated: u64 = reported(
+            &send(&probe, &body, "Bearer a", "c1", None).await,
+            "x-ctx-reap-estimated-tokens",
+        )
+        .parse()
+        .unwrap();
+        let captured = Captured::default();
+        let sink = Arc::clone(&captured);
+        let upstream = Router::new().fallback(move |headers: HeaderMap, body: Bytes| {
+            let sink = Arc::clone(&sink);
+            async move {
+                let mut sink = sink.lock().unwrap();
+                sink.push((headers, serde_json::from_slice(&body).unwrap()));
+                if sink.len() == 1 {
+                    ([(header::CONTENT_TYPE, "text/event-stream")], first).into_response()
+                } else {
+                    axum::Json(json!({"usage": {"prompt_tokens": 1}})).into_response()
+                }
+            }
+        });
+        let policy = AdvancePolicy {
+            high_watermark: estimated - 1,
+            ..POLICY
+        };
+        let (proxy, _) = proxy_with(
+            Box::new(MemoryProjectionStore::new()),
+            upstream,
+            RecallLimits::default(),
+            policy,
+            true,
+        )
+        .await;
+        let forwarded = |n: usize| captured.lock().unwrap()[n].1.clone();
+
+        let failed = send(&proxy, &body, "Bearer a", "c1", None).await;
+        assert_eq!(failed.status(), StatusCode::OK);
+        assert!(
+            String::from_utf8(failed.bytes().await.unwrap().to_vec())
+                .unwrap()
+                .contains(marker)
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(captured.lock().unwrap().len(), 1);
+
         let retry = send(&proxy, &body, "Bearer a", "c1", None).await;
         assert_eq!(reported(&retry, "x-ctx-reap-receipts"), "0");
         retry.bytes().await.unwrap();

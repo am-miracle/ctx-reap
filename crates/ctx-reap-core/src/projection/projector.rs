@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::io;
+use std::ops::Range;
 use std::sync::{Mutex, PoisonError};
 use std::time::SystemTime;
 
@@ -13,8 +14,8 @@ use super::{
 use crate::outline::{OutlineLimits, SourceLanguage, outline, source_path};
 use crate::recall::{self, RecallLimits};
 use crate::{
-    Policy, Protocol, call_arguments, closed_exchanges, compactable_output, outline_receipt,
-    receipt, summary_receipt, with_receipt,
+    Policy, Protocol, call_arguments, closed_exchanges, compactable_output, messages,
+    outline_receipt, receipt, summary_receipt, with_receipt,
 };
 use ctx_reap_summarizer::{SummaryLimits, summarize};
 
@@ -57,6 +58,8 @@ pub struct Projection {
     pub warm: Option<Warm>,
     /// archived sources restored into this request's new user message
     pub restored_sources: usize,
+    /// projected messages per request item, which joins split Messages items back
+    pub(crate) spans: Vec<usize>,
     /// summaries among the receipts this request's advance committed; a deferred
     /// advance carries its own in [`PendingAdvance::summaries`]
     pub summaries: usize,
@@ -285,6 +288,34 @@ impl<S: ProjectionStore> Projector<S> {
     /// commits any advance before returning, so a retried request receives the same
     /// projection; an empty history has no branch and yields `None`
     pub fn project(&self, request: &EpochRequest) -> Result<Option<Projection>, StoreError> {
+        if request.protocol != Protocol::Messages {
+            return self.project_items(request);
+        }
+        let (items, layout) = messages::split(request.items);
+        let Some(mut projection) = self.project_items(&EpochRequest {
+            items: &items,
+            ..*request
+        })?
+        else {
+            return Ok(None);
+        };
+        let spans = std::mem::take(&mut projection.spans);
+        let Some(joined) = messages::join(projection.items, &spans, &layout) else {
+            return Ok(None);
+        };
+        projection.items = joined;
+        // a warm advance only adds overrides, each of one message, so the spans match
+        if let Some(warm) = projection.warm.as_mut() {
+            let Some(joined) = messages::join(std::mem::take(&mut warm.items), &spans, &layout)
+            else {
+                return Ok(None);
+            };
+            warm.items = joined;
+        }
+        Ok(Some(projection))
+    }
+
+    fn project_items(&self, request: &EpochRequest) -> Result<Option<Projection>, StoreError> {
         if request.items.is_empty() {
             return Ok(None);
         }
@@ -294,7 +325,7 @@ impl<S: ProjectionStore> Projector<S> {
         let (mut branch, seen) = self.resolve(request, &chain)?;
         let ratio = branch.calibration.unwrap_or(1.0);
         let calibrate = |tokens: u64| (tokens as f64 * ratio).round() as u64;
-        let mut items = apply(request.items, &branch);
+        let (mut items, mut spans) = apply(request.items, &branch);
         let candidates = self.candidates(request, &branch, &chain);
         let savings: Vec<u64> = candidates
             .iter()
@@ -353,6 +384,11 @@ impl<S: ProjectionStore> Projector<S> {
                     advanced.boundaries.push(Boundary {
                         epoch: advanced.epoch,
                         overrides: overrides.clone(),
+                        reach: if overrides.is_empty() {
+                            0
+                        } else {
+                            request.items.len()
+                        },
                     });
                     epoch = advanced.epoch;
                     let pending = PendingAdvance {
@@ -371,14 +407,14 @@ impl<S: ProjectionStore> Projector<S> {
                     {
                         Ok(_) => {
                             branch = self.store.branch(branch.id)?;
-                            items = apply(request.items, &branch);
+                            (items, spans) = apply(request.items, &branch);
                             epoch = branch.epoch;
                             Some(advance)
                         }
                         // another process sharing the store committed first; use its projection
                         Err(StoreError::StaleEpoch { .. }) => {
                             branch = self.store.branch(branch.id)?;
-                            items = apply(request.items, &branch);
+                            (items, spans) = apply(request.items, &branch);
                             epoch = branch.epoch;
                             summaries = 0;
                             None
@@ -394,7 +430,7 @@ impl<S: ProjectionStore> Projector<S> {
             None => None,
         };
         let mut warm = deferred.as_ref().map(|(advanced, pending)| Warm {
-            items: apply(request.items, advanced),
+            items: apply(request.items, advanced).0,
             pending: pending.clone(),
         });
         let mut restored_sources = 0;
@@ -444,6 +480,7 @@ impl<S: ProjectionStore> Projector<S> {
             warm,
             restored_sources,
             summaries,
+            spans,
         }))
     }
 
@@ -464,7 +501,8 @@ impl<S: ProjectionStore> Projector<S> {
         };
         let key = Digest::of_turn(last);
         let path_at = |position| {
-            call_arguments(request.items, request.protocol, position).and_then(source_path)
+            call_arguments(request.items, request.protocol, position)
+                .and_then(|arguments| source_path(&arguments))
         };
         let archived: Vec<_> = branch
             .boundaries
@@ -676,9 +714,10 @@ impl<S: ProjectionStore> Projector<S> {
         let ref_id = o.archived.as_ref()?;
         let item = &request.items[o.position];
         let output = compactable_output(item, request.protocol, self.compaction)?;
+        let output = output.as_ref();
         let outlined = self.outline.as_ref().and_then(|limits| {
             let (language, path) = call_arguments(request.items, request.protocol, o.position)
-                .and_then(source_path)?;
+                .and_then(|arguments| source_path(&arguments))?;
             let outline = outline(output, language, limits)?;
             Some(outline_receipt(
                 output,
@@ -732,6 +771,7 @@ impl<S: ProjectionStore> Projector<S> {
                     .filter_map(|&position| {
                         let item = &request.items[position];
                         let output = compactable_output(item, request.protocol, self.compaction)?;
+                        let output = output.as_ref();
                         let archived = sources
                             .get(exchange.start)
                             .map(|source| RefId::derive(&request.owner, source, position, output));
@@ -779,26 +819,59 @@ fn override_positions(boundaries: &[Boundary]) -> HashMap<usize, &[Value]> {
         .collect()
 }
 
-fn apply(items: &[Value], branch: &Branch) -> Vec<Value> {
+/// the messages that replace each item in the projection, if any
+fn replacements<'a>(items: &[Value], branch: &'a Branch) -> Vec<Option<&'a [Value]>> {
     let overrides = override_positions(&branch.boundaries);
     let turns: HashMap<_, _> = branch
         .turns
         .iter()
         .map(|turn| ((turn.position, turn.key), turn.messages.as_slice()))
         .collect();
+    items
+        .iter()
+        .enumerate()
+        .map(|(position, item)| {
+            overrides.get(&position).copied().or_else(|| {
+                (!turns.is_empty())
+                    .then(|| turns.get(&(position, Digest::of_turn(item))).copied())
+                    .flatten()
+            })
+        })
+        .collect()
+}
+
+/// positions whose thinking predates a boundary that rewrote an earlier item
+fn stale_thinking(boundaries: &[Boundary]) -> Vec<Range<usize>> {
+    boundaries
+        .iter()
+        .filter_map(|boundary| {
+            let first = boundary.overrides.iter().map(|o| o.position).min()?;
+            Some(first + 1..boundary.reach)
+        })
+        .collect()
+}
+
+/// the projected messages, and how many of them each item became; thinking blocks that
+/// a boundary invalidated stay stripped on every later request
+fn apply(items: &[Value], branch: &Branch) -> (Vec<Value>, Vec<usize>) {
+    let stale = stale_thinking(&branch.boundaries);
     let mut projected = Vec::with_capacity(items.len());
-    for (position, item) in items.iter().enumerate() {
-        let replacement = overrides.get(&position).copied().or_else(|| {
-            (!turns.is_empty())
-                .then(|| turns.get(&(position, Digest::of_turn(item))).copied())
-                .flatten()
-        });
+    let mut spans = Vec::with_capacity(items.len());
+    for (position, (item, replacement)) in items.iter().zip(replacements(items, branch)).enumerate()
+    {
+        let start = projected.len();
         match replacement {
             Some(messages) => projected.extend_from_slice(messages),
             None => projected.push(item.clone()),
         }
+        if stale.iter().any(|range| range.contains(&position)) {
+            projected[start..]
+                .iter_mut()
+                .for_each(messages::strip_thinking);
+        }
+        spans.push(replacement.map_or(1, <[Value]>::len));
     }
-    projected
+    (projected, spans)
 }
 
 fn serialized_len(items: &[Value]) -> usize {
@@ -1596,6 +1669,206 @@ mod tests {
         assert_eq!(next.items[..question.len()], answered.items[..]);
         assert_eq!(next.restored_sources, 0);
         assert_eq!(next.items.last(), later.last());
+    }
+
+    const BREAKPOINT: &str = r#"{"type": "ephemeral"}"#;
+
+    fn breakpoint() -> Value {
+        serde_json::from_str(BREAKPOINT).unwrap()
+    }
+
+    /// one Messages exchange that reads a source file and runs a command in parallel,
+    /// with a reminder the client appends after the results
+    fn messages_exchange(n: usize, path: &str, source: &str) -> [Value; 4] {
+        let (read, run) = (format!("read_{n}"), format!("run_{n}"));
+        [
+            json!({"role": "user", "content": format!("request {n}")}),
+            json!({"role": "assistant", "content": [
+                {"type": "thinking", "thinking": "Read and run.", "signature": "sig"},
+                {"type": "tool_use", "id": read, "name": "read_file", "input": {"path": path}},
+                {"type": "tool_use", "id": run, "name": "shell", "input": {"command": "cargo build"}},
+            ]}),
+            json!({"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": read, "content": source},
+                {"type": "tool_result", "tool_use_id": run, "content": [{"type": "text", "text": "Compiling add\n".repeat(20)}]},
+                {"type": "text", "text": "<system-reminder>keep going</system-reminder>"},
+            ]}),
+            json!({"role": "assistant", "content": [{"type": "text", "text": format!("answer {n}")}]}),
+        ]
+    }
+
+    fn messages_history(source: &str) -> Vec<Value> {
+        let mut items = messages_exchange(0, "src/add.rs", source).to_vec();
+        items.extend(messages_exchange(
+            1,
+            "src/sub.rs",
+            &source.replace("add", "sub"),
+        ));
+        items
+    }
+
+    fn messages_request(items: &[Value]) -> EpochRequest<'_> {
+        EpochRequest {
+            protocol: Protocol::Messages,
+            ..request(items)
+        }
+    }
+
+    #[test]
+    fn gives_each_parallel_messages_result_its_own_receipt() {
+        let projector = outlining(10, u64::MAX, 0);
+        let source = rust_source();
+        let items: Vec<Value> = messages_history(&source);
+
+        let projection = project(
+            &projector,
+            EpochRequest {
+                requested: Some(Epoch(0)),
+                ..messages_request(&items)
+            },
+        );
+
+        assert_eq!(projection.epoch, Epoch(1));
+        assert_eq!(projection.items.len(), items.len());
+        assert_eq!(projection.items[1], items[1]);
+        let results = projection.items[2]["content"].as_array().unwrap();
+        assert_eq!(results.len(), 3);
+        assert_eq!(results[2], items[2]["content"][2]);
+        let outlined = results[0]["content"].as_str().unwrap();
+        assert!(outlined.starts_with("[ctx-reap: abbreviated Rust source of src/add.rs"));
+        let receipt = results[1]["content"].as_str().unwrap();
+        assert!(receipt.contains("bytes of completed tool output archived as ref_id"));
+        assert_eq!(results[1]["tool_use_id"], "run_0");
+        let without_thinking = |items: &[Value]| {
+            let mut items = items.to_vec();
+            items.iter_mut().for_each(messages::strip_thinking);
+            items
+        };
+        assert_ne!(without_thinking(&items[4..]), items[4..]);
+        assert_eq!(projection.items[4..], without_thinking(&items[4..]));
+
+        let ref_id = |text: &str| {
+            let start = text.find("ref_id ").unwrap() + "ref_id ".len();
+            RefId::parse(&text[start..start + 32]).unwrap()
+        };
+        let recall = |text| {
+            projector
+                .recall(&OWNER, projection.branch, &ref_id(text))
+                .unwrap()
+        };
+        assert_eq!(recall(outlined), Recall::Original(source.clone()));
+        assert_eq!(
+            recall(receipt),
+            Recall::Original("Compiling add\n".repeat(20))
+        );
+
+        let retried = project(&projector, messages_request(&items));
+        assert_eq!(retried.items, projection.items);
+
+        let fresh = json!({"role": "assistant", "content": [
+            {"type": "thinking", "thinking": "After the receipts.", "signature": "new"},
+            {"type": "text", "text": "answer 2"},
+        ]});
+        let mut later = items.clone();
+        later.extend([fresh.clone(), json!({"role": "user", "content": "next"})]);
+        let next = project(&projector, messages_request(&later));
+        assert_eq!(next.items[..projection.items.len()], projection.items[..]);
+        assert_eq!(next.items[items.len()], fresh);
+    }
+
+    #[test]
+    fn a_moved_messages_breakpoint_neither_forks_nor_drops() {
+        let projector = outlining(10, u64::MAX, 0);
+        let source = rust_source();
+        let mut items: Vec<Value> = messages_history(&source);
+        items[2]["content"][1]["cache_control"] = breakpoint();
+        items[7]["content"][0]["cache_control"] = breakpoint();
+        let advanced = project(
+            &projector,
+            EpochRequest {
+                requested: Some(Epoch(0)),
+                ..messages_request(&items)
+            },
+        );
+        assert!(is_receipt(
+            &json!({"content": advanced.items[2]["content"][1]["content"]})
+        ));
+        assert_eq!(
+            advanced.items[2]["content"][1]["cache_control"],
+            breakpoint()
+        );
+        assert_eq!(advanced.items[7], items[7]);
+
+        let mut next = items.clone();
+        next[7]["content"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("cache_control");
+        next.push(json!({"role": "user", "content": [{"type": "text", "text": "and then?", "cache_control": breakpoint()}]}));
+        let projection = project(&projector, messages_request(&next));
+
+        assert_eq!(
+            (projection.branch, projection.epoch, projection.advance),
+            (advanced.branch, Epoch(1), None)
+        );
+        assert_eq!(projection.items[..7], advanced.items[..7]);
+        assert_eq!(projection.items[7], next[7]);
+        assert_eq!(projection.items[8], next[8]);
+    }
+
+    #[test]
+    fn restores_named_source_into_a_messages_turn_and_keeps_its_breakpoint() {
+        let projector = outlining(10, u64::MAX, 0).restore_named_sources(Some(2_000));
+        let source = rust_source();
+        let items: Vec<Value> = messages_history(&source);
+        let advanced = project(
+            &projector,
+            EpochRequest {
+                requested: Some(Epoch(0)),
+                ..messages_request(&items)
+            },
+        );
+
+        let ask = "What does add_3 in src/add.rs return?";
+        let mut question = items.clone();
+        question.push(json!({"role": "user", "content": [{"type": "text", "text": ask, "cache_control": breakpoint()}]}));
+        let answered = project(&projector, messages_request(&question));
+
+        assert_eq!(answered.restored_sources, 1);
+        assert_eq!(answered.items[..items.len()], advanced.items[..]);
+        let turn = answered.items.last().unwrap()["content"]
+            .as_array()
+            .unwrap();
+        assert_eq!(turn[0], question.last().unwrap()["content"][0]);
+        assert!(
+            turn[1]["text"]
+                .as_str()
+                .unwrap()
+                .starts_with("[ctx-reap: exact source of src/add.rs, restored from ref_id ")
+        );
+        assert_eq!(turn.len(), 2);
+    }
+
+    #[test]
+    fn restores_nothing_into_a_messages_tool_result_turn() {
+        let projector = outlining(10, u64::MAX, 0).restore_named_sources(Some(2_000));
+        let source = rust_source();
+        let mut items: Vec<Value> = messages_history(&source);
+        project(
+            &projector,
+            EpochRequest {
+                requested: Some(Epoch(0)),
+                ..messages_request(&items)
+            },
+        );
+        items.truncate(7);
+        items[6]["content"][2]["text"] =
+            json!("<system-reminder>src/add.rs changed</system-reminder>");
+
+        let projection = project(&projector, messages_request(&items));
+
+        assert_eq!(projection.restored_sources, 0);
+        assert_eq!(projection.items[6], items[6]);
     }
 
     #[test]

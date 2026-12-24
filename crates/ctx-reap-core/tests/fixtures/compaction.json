@@ -175,6 +175,170 @@
         "receipts": 0,
         "omitted_bytes": 0
       }
+    },
+    {
+      "name": "messages compacts parallel results and keeps text after them",
+      "request": {
+        "protocol": "messages",
+        "items": [
+          {"role":"user","content":"Read both files"},
+          {"role":"assistant","content":[{"type":"thinking","thinking":"Both.","signature":"c2ln"},{"type":"text","text":"Reading."},{"type":"tool_use","id":"a","name":"read_file","input":{"path":"a.txt"}},{"type":"tool_use","id":"b","name":"read_file","input":{"path":"b.txt"}}]},
+          {"role":"user","content":[{"type":"tool_result","tool_use_id":"a","content":"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"},{"type":"tool_result","tool_use_id":"b","content":[{"type":"text","text":"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"}],"is_error":true,"cache_control":{"type":"ephemeral"}},{"type":"text","text":"<system-reminder>keep going</system-reminder>"}]},
+          {"role":"assistant","content":[{"type":"text","text":"Done"}]},
+          {"role":"user","content":"Next"}
+        ],
+        "min_output_bytes": 120,
+        "retain_recent_exchanges": 0
+      },
+      "expected": {
+        "items": [
+          {"role":"user","content":"Read both files"},
+          {"role":"assistant","content":[{"type":"thinking","thinking":"Both.","signature":"c2ln"},{"type":"text","text":"Reading."},{"type":"tool_use","id":"a","name":"read_file","input":{"path":"a.txt"}},{"type":"tool_use","id":"b","name":"read_file","input":{"path":"b.txt"}}]},
+          {"role":"user","content":[{"type":"tool_result","tool_use_id":"a","content":"[ctx-reap: 120 bytes of completed tool output omitted. Repeat the tool call if you need it.]"},{"type":"tool_result","tool_use_id":"b","content":"[ctx-reap: 120 bytes of completed tool output omitted. Repeat the tool call if you need it.]","is_error":true,"cache_control":{"type":"ephemeral"}},{"type":"text","text":"<system-reminder>keep going</system-reminder>"}]},
+          {"role":"assistant","content":[{"type":"text","text":"Done"}]},
+          {"role":"user","content":"Next"}
+        ],
+        "receipts": 2,
+        "omitted_bytes": 56
+      }
+    },
+    {
+      "name": "messages joins text-only results and keeps image and pending results",
+      "request": {
+        "protocol": "messages",
+        "items": [
+          {"role":"assistant","content":[{"type":"tool_use","id":"a","name":"read_file","input":{"path":"a.txt"}}]},
+          {"role":"user","content":[{"type":"tool_result","tool_use_id":"a","content":"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"}]},
+          {"role":"assistant","content":[{"type":"server_tool_use","id":"s","name":"web_search","input":{"query":"x"}},{"type":"web_search_tool_result","tool_use_id":"s","content":[]},{"type":"text","text":"Found it"}]},
+          {"role":"assistant","content":[{"type":"tool_use","id":"b","name":"read_file","input":{"path":"b.txt"}},{"type":"tool_use","id":"c","name":"read_file","input":{"path":"c.txt"}}]},
+          {"role":"user","content":[{"type":"tool_result","tool_use_id":"b","content":[{"type":"text","text":"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AA=="}}]},{"type":"tool_result","tool_use_id":"c","content":[{"type":"text","text":"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"},{"type":"text","text":"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"}]}]},
+          {"role":"assistant","content":"Done"},
+          {"role":"assistant","content":[{"type":"tool_use","id":"d","name":"read_file","input":{"path":"d.txt"}}]},
+          {"role":"user","content":[{"type":"tool_result","tool_use_id":"d","content":"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"}]}
+        ],
+        "min_output_bytes": 120,
+        "retain_recent_exchanges": 0
+      },
+      "expected": {
+        "items": [
+          {"role":"assistant","content":[{"type":"tool_use","id":"a","name":"read_file","input":{"path":"a.txt"}}]},
+          {"role":"user","content":[{"type":"tool_result","tool_use_id":"a","content":"[ctx-reap: 120 bytes of completed tool output omitted. Repeat the tool call if you need it.]"}]},
+          {"role":"assistant","content":[{"type":"server_tool_use","id":"s","name":"web_search","input":{"query":"x"}},{"type":"web_search_tool_result","tool_use_id":"s","content":[]},{"type":"text","text":"Found it"}]},
+          {"role":"assistant","content":[{"type":"tool_use","id":"b","name":"read_file","input":{"path":"b.txt"}},{"type":"tool_use","id":"c","name":"read_file","input":{"path":"c.txt"}}]},
+          {"role":"user","content":[{"type":"tool_result","tool_use_id":"b","content":[{"type":"text","text":"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AA=="}}]},{"type":"tool_result","tool_use_id":"c","content":"[ctx-reap: 241 bytes of completed tool output omitted. Repeat the tool call if you need it.]"}]},
+          {"role":"assistant","content":"Done"},
+          {"role":"assistant","content":[{"type":"tool_use","id":"d","name":"read_file","input":{"path":"d.txt"}}]},
+          {"role":"user","content":[{"type":"tool_result","tool_use_id":"d","content":"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"}]}
+        ],
+        "receipts": 2,
+        "omitted_bytes": 177
+      }
+    },
+    {
+      "name": "messages user turn interrupts exchange",
+      "request": {
+        "protocol": "messages",
+        "items": [
+          {"role":"assistant","content":[{"type":"tool_use","id":"a","name":"read_file","input":{"path":"a.txt"}}]},
+          {"role":"user","content":"Stop"},
+          {"role":"user","content":[{"type":"tool_result","tool_use_id":"a","content":"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"}]},
+          {"role":"assistant","content":"Stopped"}
+        ],
+        "min_output_bytes": 120,
+        "retain_recent_exchanges": 0
+      },
+      "expected": {
+        "items": [
+          {"role":"assistant","content":[{"type":"tool_use","id":"a","name":"read_file","input":{"path":"a.txt"}}]},
+          {"role":"user","content":"Stop"},
+          {"role":"user","content":[{"type":"tool_result","tool_use_id":"a","content":"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"}]},
+          {"role":"assistant","content":"Stopped"}
+        ],
+        "receipts": 0,
+        "omitted_bytes": 0
+      }
+    },
+    {
+      "name": "messages moves a breakpoint inside a compacted result onto the result",
+      "request": {
+        "protocol": "messages",
+        "items": [
+          {"role":"assistant","content":[{"type":"tool_use","id":"a","name":"read_file","input":{"path":"a.txt"}}]},
+          {"role":"user","content":[{"type":"tool_result","tool_use_id":"a","content":[{"type":"text","text":"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"},{"type":"text","text":"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé","cache_control":{"type":"ephemeral"}}]}]},
+          {"role":"assistant","content":"Done"}
+        ],
+        "min_output_bytes": 120,
+        "retain_recent_exchanges": 0
+      },
+      "expected": {
+        "items": [
+          {"role":"assistant","content":[{"type":"tool_use","id":"a","name":"read_file","input":{"path":"a.txt"}}]},
+          {"role":"user","content":[{"type":"tool_result","tool_use_id":"a","content":"[ctx-reap: 241 bytes of completed tool output omitted. Repeat the tool call if you need it.]","cache_control":{"type":"ephemeral"}}]},
+          {"role":"assistant","content":"Done"}
+        ],
+        "receipts": 1,
+        "omitted_bytes": 149
+      }
+    },
+    {
+      "name": "messages keeps a result below the byte threshold in a closed exchange",
+      "request": {
+        "protocol": "messages",
+        "items": [
+          {"role":"assistant","content":[{"type":"tool_use","id":"a","name":"read_file","input":{"path":"a.txt"}},{"type":"tool_use","id":"b","name":"read_file","input":{"path":"b.txt"}}]},
+          {"role":"user","content":[{"type":"tool_result","tool_use_id":"a","content":"short"},{"type":"tool_result","tool_use_id":"b","content":"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"}]},
+          {"role":"assistant","content":"Done"}
+        ],
+        "min_output_bytes": 120,
+        "retain_recent_exchanges": 0
+      },
+      "expected": {
+        "items": [
+          {"role":"assistant","content":[{"type":"tool_use","id":"a","name":"read_file","input":{"path":"a.txt"}},{"type":"tool_use","id":"b","name":"read_file","input":{"path":"b.txt"}}]},
+          {"role":"user","content":[{"type":"tool_result","tool_use_id":"a","content":"short"},{"type":"tool_result","tool_use_id":"b","content":"[ctx-reap: 120 bytes of completed tool output omitted. Repeat the tool call if you need it.]"}]},
+          {"role":"assistant","content":"Done"}
+        ],
+        "receipts": 1,
+        "omitted_bytes": 28
+      }
+    },
+    {
+      "name": "messages strips thinking from the first receipt through the last closed exchange",
+      "request": {
+        "protocol": "messages",
+        "items": [
+          {"role":"user","content":"go"},
+          {"role":"assistant","content":[{"type":"thinking","thinking":"step 1","signature":"sig1"},{"type":"tool_use","id":"a","name":"read_file","input":{"path":"a.txt"}}]},
+          {"role":"user","content":[{"type":"tool_result","tool_use_id":"a","content":"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"}]},
+          {"role":"assistant","content":[{"type":"thinking","thinking":"step 2","signature":"sig2"},{"type":"text","text":"Read it"}]},
+          {"role":"user","content":"more"},
+          {"role":"assistant","content":[{"type":"thinking","thinking":"step 3","signature":"sig3"},{"type":"tool_use","id":"b","name":"read_file","input":{"path":"b.txt"}}]},
+          {"role":"user","content":[{"type":"tool_result","tool_use_id":"b","content":"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"}]},
+          {"role":"assistant","content":[{"type":"thinking","thinking":"step 4","signature":"sig4"},{"type":"text","text":"Done","cache_control":{"type":"ephemeral"}}]},
+          {"role":"user","content":"next"},
+          {"role":"assistant","content":[{"type":"thinking","thinking":"step 5","signature":"sig5"},{"type":"tool_use","id":"c","name":"read_file","input":{"path":"c.txt"}}]},
+          {"role":"user","content":[{"type":"tool_result","tool_use_id":"c","content":"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"}]}
+        ],
+        "min_output_bytes": 120,
+        "retain_recent_exchanges": 1
+      },
+      "expected": {
+        "items": [
+          {"role":"user","content":"go"},
+          {"role":"assistant","content":[{"type":"thinking","thinking":"step 1","signature":"sig1"},{"type":"tool_use","id":"a","name":"read_file","input":{"path":"a.txt"}}]},
+          {"role":"user","content":[{"type":"tool_result","tool_use_id":"a","content":"[ctx-reap: 120 bytes of completed tool output omitted. Repeat the tool call if you need it.]"}]},
+          {"role":"assistant","content":[{"type":"text","text":"Read it"}]},
+          {"role":"user","content":"more"},
+          {"role":"assistant","content":[{"type":"tool_use","id":"b","name":"read_file","input":{"path":"b.txt"}}]},
+          {"role":"user","content":[{"type":"tool_result","tool_use_id":"b","content":"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"}]},
+          {"role":"assistant","content":[{"type":"text","text":"Done","cache_control":{"type":"ephemeral"}}]},
+          {"role":"user","content":"next"},
+          {"role":"assistant","content":[{"type":"thinking","thinking":"step 5","signature":"sig5"},{"type":"tool_use","id":"c","name":"read_file","input":{"path":"c.txt"}}]},
+          {"role":"user","content":[{"type":"tool_result","tool_use_id":"c","content":"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"}]}
+        ],
+        "receipts": 1,
+        "omitted_bytes": 28
+      }
     }
   ],
   "invalid": [

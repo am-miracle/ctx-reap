@@ -16,6 +16,8 @@ use std::time::{Duration, SystemTime};
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 
+use crate::Protocol;
+
 pub use advance::{Advance, AdvanceInput, AdvancePolicy, Trigger};
 pub use archive::{ArchiveEntry, Recall, RefId, check_archive, exchange_digests};
 pub use memory::MemoryProjectionStore;
@@ -35,10 +37,14 @@ impl Digest {
     }
 
     /// covers the request fields that precede messages in the provider's cached prefix
-    pub fn of_definitions(request: &Value) -> Self {
+    pub fn of_definitions(request: &Value, protocol: Protocol) -> Self {
+        let fields = match protocol {
+            Protocol::ChatCompletions | Protocol::Responses => ["model", "instructions", "tools"],
+            Protocol::Messages => ["model", "system", "tools"],
+        };
         let mut hasher = Sha256::new();
         hasher.update(b"ctx-reap definitions v1\0");
-        for field in ["model", "instructions", "tools"] {
+        for field in fields {
             hash_value(&mut hasher, &request[field]);
         }
         Self(hasher.finalize().into())
@@ -61,16 +67,29 @@ impl Digest {
             _ => {}
         }
         hash_value(&mut hasher, &Value::String(text));
-        let calls = message["tool_calls"]
-            .as_array()
-            .map_or(&[][..], Vec::as_slice);
+        let calls: Vec<[&Value; 3]> = match message["tool_calls"].as_array() {
+            Some(calls) => calls
+                .iter()
+                .map(|call| {
+                    [
+                        &call["id"],
+                        &call["function"]["name"],
+                        &call["function"]["arguments"],
+                    ]
+                })
+                .collect(),
+            // Messages carries its calls as tool_use blocks
+            None => message["content"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|block| block["type"] == "tool_use")
+                .map(|block| [&block["id"], &block["name"], &block["input"]])
+                .collect(),
+        };
         hasher.update((calls.len() as u64).to_le_bytes());
         for call in calls {
-            for field in [
-                &call["id"],
-                &call["function"]["name"],
-                &call["function"]["arguments"],
-            ] {
+            for field in call {
                 hash_value(&mut hasher, field);
             }
         }
@@ -160,6 +179,9 @@ pub struct Turn {
 pub struct Boundary {
     pub epoch: Epoch,
     pub overrides: Vec<Override>,
+    /// the branch's length when the boundary committed, or 0 if it overrode nothing;
+    /// thinking blocks between its first override and this point predate the rewrite
+    pub reach: usize,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -460,29 +482,76 @@ mod tests {
     #[test]
     fn definitions_digest_covers_model_instructions_and_tools_only() {
         let request = json!({"model": "m", "tools": [{"type": "function"}], "messages": [1]});
-        let digest = Digest::of_definitions(&request);
+        let digest = Digest::of_definitions(&request, Protocol::Responses);
 
         assert_eq!(
             digest,
             Digest::of_definitions(
-                &json!({"model": "m", "tools": [{"type": "function"}], "stream": true})
+                &json!({"model": "m", "tools": [{"type": "function"}], "stream": true}),
+                Protocol::Responses
             )
-        );
-        assert_ne!(
-            digest,
-            Digest::of_definitions(&json!({"model": "n", "tools": [{"type": "function"}]}))
-        );
-        assert_ne!(
-            digest,
-            Digest::of_definitions(&json!({"model": "m", "tools": []}))
         );
         assert_ne!(
             digest,
             Digest::of_definitions(
-                &json!({"model": "m", "tools": [{"type": "function"}], "instructions": "i"})
+                &json!({"model": "n", "tools": [{"type": "function"}]}),
+                Protocol::Responses
+            )
+        );
+        assert_ne!(
+            digest,
+            Digest::of_definitions(&json!({"model": "m", "tools": []}), Protocol::Responses)
+        );
+        assert_ne!(
+            digest,
+            Digest::of_definitions(
+                &json!({"model": "m", "tools": [{"type": "function"}], "instructions": "i"}),
+                Protocol::Responses
             )
         );
         assert_ne!(digest, Digest::of_message(&request));
+    }
+
+    #[test]
+    fn messages_definitions_digest_covers_the_system_prompt() {
+        let request = json!({"model": "m", "system": "s", "tools": [], "messages": [1]});
+        let digest = Digest::of_definitions(&request, Protocol::Messages);
+
+        assert_eq!(
+            digest,
+            Digest::of_definitions(
+                &json!({"model": "m", "system": "s", "tools": [], "max_tokens": 9}),
+                Protocol::Messages
+            )
+        );
+        assert_ne!(
+            digest,
+            Digest::of_definitions(
+                &json!({"model": "m", "system": "t", "tools": []}),
+                Protocol::Messages
+            )
+        );
+    }
+
+    #[test]
+    fn messages_turn_digest_covers_tool_use_blocks_but_not_thinking() {
+        let delivered = json!({"role": "assistant", "content": [
+            {"type": "thinking", "thinking": "hm", "signature": "a"},
+            {"type": "text", "text": "Let me check."},
+            {"type": "tool_use", "id": "t", "name": "shell", "input": {"command": "ls", "cwd": "/"}},
+        ]});
+        let rebuilt = json!({"role": "assistant", "content": [
+            {"type": "text", "text": "Let me "},
+            {"type": "text", "text": "check."},
+            {"type": "tool_use", "id": "t", "name": "shell", "input": {"cwd": "/", "command": "ls"}},
+        ]});
+        let other_input = json!({"role": "assistant", "content": [
+            {"type": "text", "text": "Let me check."},
+            {"type": "tool_use", "id": "t", "name": "shell", "input": {"command": "pwd", "cwd": "/"}},
+        ]});
+
+        assert_eq!(Digest::of_turn(&delivered), Digest::of_turn(&rebuilt));
+        assert_ne!(Digest::of_turn(&delivered), Digest::of_turn(&other_input));
     }
 
     #[test]

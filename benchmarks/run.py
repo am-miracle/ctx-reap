@@ -111,22 +111,19 @@ class Proxy:
         self.state.cleanup()
 
 
-def stream(base: str, payload: dict, headers: dict, timeout: float) -> dict:
-    """one streamed Chat Completions request, timed at the client"""
-    body = json.dumps({**payload, "stream": True, "stream_options": {"include_usage": True}}).encode()
+def events(url: str, body: dict, headers: dict, timeout: float, last: str | None = None):
+    """the parsed data events of one streamed request, up to `[DONE]` or the event of type
+    `last`; an HTTP error, an in-band error or a stream that ends early raises"""
     request = urllib.request.Request(
-        f"{base}/chat/completions",
-        data=body,
+        url,
+        data=json.dumps(body).encode(),
         headers={"content-type": "application/json", **headers},
         method="POST",
     )
-    started = time.perf_counter()
-    first = None
-    content, calls, usage = [], {}, None
     try:
         response = urllib.request.urlopen(request, timeout=timeout)
     except urllib.error.HTTPError as error:
-        raise RuntimeError(f"HTTP {error.code} from {base}: {error.read()[:500].decode(errors='replace')}") from None
+        raise RuntimeError(f"HTTP {error.code} from {url}: {error.read()[:500].decode(errors='replace')}") from None
     with response:
         for raw in response:
             line = raw.decode().strip()
@@ -134,20 +131,35 @@ def stream(base: str, payload: dict, headers: dict, timeout: float) -> dict:
                 continue
             data = line[5:].strip()
             if data == "[DONE]":
-                break
-            chunk = json.loads(data)
-            usage = chunk.get("usage") or usage
-            for choice in chunk.get("choices") or []:
-                delta = choice.get("delta") or {}
-                if delta.get("content") or delta.get("tool_calls"):
-                    first = first if first is not None else time.perf_counter() - started
-                content.append(delta.get("content") or "")
-                for call in delta.get("tool_calls") or []:
-                    slot = calls.setdefault(call.get("index", 0), {"id": "", "name": "", "arguments": ""})
-                    slot["id"] = call.get("id") or slot["id"]
-                    function = call.get("function") or {}
-                    slot["name"] += function.get("name") or ""
-                    slot["arguments"] += function.get("arguments") or ""
+                return
+            event = json.loads(data)
+            if event.get("type") == "error" or event.get("error"):
+                raise RuntimeError(f"stream error from {url}: {json.dumps(event.get('error'))[:500]}")
+            yield event
+            if last is not None and event.get("type") == last:
+                return
+    raise RuntimeError(f"stream from {url} ended before its final event")
+
+
+def stream(base: str, payload: dict, headers: dict, timeout: float) -> dict:
+    """one streamed Chat Completions request, timed at the client"""
+    body = {**payload, "stream": True, "stream_options": {"include_usage": True}}
+    started = time.perf_counter()
+    first = None
+    content, calls, usage = [], {}, None
+    for chunk in events(f"{base}/chat/completions", body, headers, timeout):
+        usage = chunk.get("usage") or usage
+        for choice in chunk.get("choices") or []:
+            delta = choice.get("delta") or {}
+            if delta.get("content") or delta.get("tool_calls"):
+                first = first if first is not None else time.perf_counter() - started
+            content.append(delta.get("content") or "")
+            for call in delta.get("tool_calls") or []:
+                slot = calls.setdefault(call.get("index", 0), {"id": "", "name": "", "arguments": ""})
+                slot["id"] = call.get("id") or slot["id"]
+                function = call.get("function") or {}
+                slot["name"] += function.get("name") or ""
+                slot["arguments"] += function.get("arguments") or ""
     return {
         "ttft": first,
         "total": time.perf_counter() - started,
@@ -159,15 +171,97 @@ def stream(base: str, payload: dict, headers: dict, timeout: float) -> dict:
     }
 
 
-def authorization(args) -> str:
-    return f"Bearer {os.environ.get(args.api_key_env) or 'local'}"
+BREAKPOINT = {"type": "ephemeral"}
+
+
+def as_messages(payload: dict) -> dict:
+    """the Anthropic Messages form of a Chat Completions payload, with breakpoints after
+    the system prompt and on the newest block, as agent clients set them"""
+    # current Claude models reject sampling parameters, and Messages has no seed
+    body = {key: value for key, value in payload.items()
+            if key not in ("messages", "tools", "tool_choice", "seed", "temperature")}
+    system, messages = [], []
+    for message in payload["messages"]:
+        role = message["role"]
+        if role == "system":
+            system.append(message["content"])
+        elif role == "tool":
+            result = {"type": "tool_result", "tool_use_id": message["tool_call_id"], "content": message["content"]}
+            if messages and messages[-1]["role"] == "user" and isinstance(messages[-1]["content"], list):
+                messages[-1]["content"].append(result)
+            else:
+                messages.append({"role": "user", "content": [result]})
+        elif role == "assistant" and message.get("tool_calls"):
+            blocks = [{"type": "text", "text": message["content"]}] if message.get("content") else []
+            blocks += [{"type": "tool_use", "id": call["id"], "name": call["function"]["name"],
+                        "input": json.loads(call["function"]["arguments"] or "{}")}
+                       for call in message["tool_calls"]]
+            messages.append({"role": "assistant", "content": blocks})
+        else:
+            messages.append({"role": role, "content": message["content"]})
+    if messages:
+        last = messages[-1]
+        if isinstance(last["content"], str):
+            last["content"] = [{"type": "text", "text": last["content"]}]
+        last["content"][-1] = {**last["content"][-1], "cache_control": BREAKPOINT}
+    body["messages"] = messages
+    if system:
+        body["system"] = [{"type": "text", "text": "\n\n".join(system), "cache_control": BREAKPOINT}]
+    if payload.get("tools"):
+        body["tools"] = [{"name": tool["function"]["name"], "description": tool["function"].get("description", ""),
+                          "input_schema": tool["function"]["parameters"]} for tool in payload["tools"]]
+    if payload.get("tool_choice") == "none":
+        body["tool_choice"] = {"type": "none"}
+    return body
+
+
+def stream_messages(base: str, payload: dict, headers: dict, timeout: float) -> dict:
+    """one streamed Anthropic Messages request, timed at the client, in the shape `stream` returns"""
+    body = {**as_messages(payload), "stream": True}
+    started = time.perf_counter()
+    first = None
+    content, calls, usage = [], {}, {}
+    for event in events(f"{base}/messages", body, headers, timeout, last="message_stop"):
+        kind = event.get("type")
+        if kind == "message_start":
+            usage.update(event["message"].get("usage") or {})
+        elif kind == "message_delta":
+            usage.update(event.get("usage") or {})
+        elif kind == "content_block_start" and event["content_block"].get("type") == "tool_use":
+            block = event["content_block"]
+            calls[event["index"]] = {"id": block.get("id", ""), "name": block.get("name", ""), "arguments": ""}
+        elif kind == "content_block_delta":
+            delta = event["delta"]
+            if delta.get("type") in ("text_delta", "input_json_delta"):
+                first = first if first is not None else time.perf_counter() - started
+            if delta.get("type") == "text_delta":
+                content.append(delta.get("text", ""))
+            elif delta.get("type") == "input_json_delta" and event["index"] in calls:
+                calls[event["index"]]["arguments"] += delta.get("partial_json", "")
+    cache_read = usage.get("cache_read_input_tokens") or 0
+    prompt = usage.get("input_tokens")
+    return {
+        "ttft": first,
+        "total": time.perf_counter() - started,
+        "content": "".join(content),
+        "tool_calls": [calls[i] for i in sorted(calls)],
+        "prompt_tokens": None if prompt is None else prompt + cache_read + (usage.get("cache_creation_input_tokens") or 0),
+        "cached_tokens": cache_read if "cache_read_input_tokens" in usage else None,
+        "completion_tokens": usage.get("output_tokens"),
+    }
+
+
+def send(base: str, payload: dict, args, headers: dict | None = None) -> dict:
+    """one streamed request in the protocol under test, with its credentials"""
+    key = os.environ.get(args.api_key_env) or "local"
+    if args.protocol == "messages":
+        credentials = {"x-api-key": key, "anthropic-version": "2023-06-01"}
+        return stream_messages(base, payload, {**credentials, **(headers or {})}, args.timeout)
+    return stream(base, payload, {"authorization": f"Bearer {key}", **(headers or {})}, args.timeout)
 
 
 def run_session(base: str, session: workload.Session, args, conversation: str, pause: float) -> dict:
-    headers = {
-        "authorization": authorization(args),
-        "x-ctx-reap-conversation": conversation,
-    }
+    headers = {"x-ctx-reap-conversation": conversation}
     common = {"model": args.model, "temperature": 0, "seed": 7, "tools": workload.TOOLS}
     messages = [{"role": "system", "content": workload.SYSTEM}]
     requests = []
@@ -189,7 +283,7 @@ def run_session(base: str, session: workload.Session, args, conversation: str, p
             {"role": "tool", "tool_call_id": call_id, "content": output.text},
         ]
         time.sleep(pause)
-        result = stream(base, {**common, "messages": messages, "max_tokens": args.step_tokens}, headers, args.timeout)
+        result = send(base, {**common, "messages": messages, "max_tokens": args.step_tokens}, args, headers)
         requests.append({"phase": "step", **without_text(result)})
         messages.append({"role": "assistant", "content": output.label})
 
@@ -201,7 +295,7 @@ def run_session(base: str, session: workload.Session, args, conversation: str, p
             payload["tool_choice"] = "none"
         if round_:
             time.sleep(pause)
-        result = stream(base, payload, headers, args.timeout)
+        result = send(base, payload, args, headers)
         requests.append({"phase": "answer", **without_text(result)})
         if not result["tool_calls"]:
             answer = result["content"]
@@ -408,6 +502,8 @@ def main():
     parser.add_argument("--upstream", default="http://127.0.0.1:11434/v1")
     parser.add_argument("--model", default="llama3.2")
     parser.add_argument("--api-key-env", default="OPENAI_API_KEY")
+    parser.add_argument("--protocol", choices=["chat", "messages"], default="chat",
+                        help="send Chat Completions or Anthropic Messages requests")
     parser.add_argument("--sessions", type=int, default=12)
     parser.add_argument("--repeats", type=int, default=1)
     parser.add_argument("--seed", type=int, default=0)
@@ -456,8 +552,8 @@ def main():
             proxy = Proxy(binary, arm, args, log)
             try:
                 # one throwaway request loads the model so the first session is not cold
-                stream(proxy.base, {"model": args.model, "messages": [{"role": "user", "content": "ok"}],
-                                    "max_tokens": 1}, {"authorization": authorization(args)}, args.timeout)
+                send(proxy.base, {"model": args.model, "messages": [{"role": "user", "content": "ok"}],
+                                  "max_tokens": 1}, args)
                 for session in sessions:
                     print(f"[{arm} r{repeat}] session {session.index} ({session.kind})", file=sys.stderr, flush=True)
                     pause = args.tool_seconds if arm == "on" else 0
@@ -495,7 +591,7 @@ def main():
     (out / "sessions.json").write_text(json.dumps(raw, indent=2))
     (out / "summary.json").write_text(json.dumps(results, indent=2))
     report = (
-        f"Model `{args.model}` at `{args.upstream}`, {args.sessions} sessions x {args.repeats} repeats, "
+        f"Model `{args.model}` at `{args.upstream}` over {args.protocol}, {args.sessions} sessions x {args.repeats} repeats, "
         f"commit `{results['commit']}`. Release binary {results['binary_bytes']:,} bytes"
         f"{stripped(results['binary_stripped_bytes'])}.\n\n{table(results)}\n"
     )
