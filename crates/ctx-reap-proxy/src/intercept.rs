@@ -440,6 +440,7 @@ async fn relay_rounds(
         let mut calls: BTreeMap<u64, Call> = BTreeMap::new();
         let mut round_content = String::new();
         let mut finish: Option<Value> = None;
+        let mut done = false;
 
         while let Some(event) = relay.unless_gone(events.next()).await? {
             let data = match event {
@@ -450,6 +451,7 @@ async fn relay_rounds(
                 }
             };
             if data.trim() == "[DONE]" {
+                done = true;
                 break;
             }
             let Ok(mut chunk) = serde_json::from_str::<Value>(&data) else {
@@ -532,6 +534,11 @@ async fn relay_rounds(
             {
                 relay.send(&chunk.to_string()).await?;
             }
+        }
+
+        // a stream cut off upstream is relayed as it is, without the end that marks it complete
+        if !done {
+            return Ok(());
         }
 
         // a call whose name never arrived cannot be recall's, so the client receives it

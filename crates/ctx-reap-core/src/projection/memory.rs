@@ -130,9 +130,15 @@ impl ProjectionStore for MemoryProjectionStore {
         check_overrides(&branch.chain, &overrides)?;
         check_archive(&overrides, &archive)?;
         branch.epoch = branch.epoch.next();
+        let reach = if overrides.is_empty() {
+            0
+        } else {
+            branch.chain.len()
+        };
         branch.boundaries.push(Boundary {
             epoch: branch.epoch,
             overrides,
+            reach,
         });
         let (epoch, owner) = (branch.epoch, branch.owner);
         for entry in archive {

@@ -14,6 +14,7 @@ struct Piece {
 }
 
 struct Breakpoint {
+    /// counted without thinking blocks, which projection may strip
     block: usize,
     /// a block inside a tool result's content
     inner: Option<usize>,
@@ -24,10 +25,33 @@ fn is_tool_result(block: &Value) -> bool {
     block["type"] == "tool_result"
 }
 
+fn is_thinking(block: &Value) -> bool {
+    matches!(
+        block["type"].as_str(),
+        Some("thinking" | "redacted_thinking")
+    )
+}
+
+/// removes an assistant message's thinking blocks; Anthropic checks each block against
+/// the conversation before it, so a block that follows a rewritten message is invalid
+pub(crate) fn strip_thinking(message: &mut Value) {
+    if message["role"] == "assistant"
+        && let Some(blocks) = message["content"].as_array_mut()
+    {
+        blocks.retain(|block| !is_thinking(block));
+    }
+}
+
 /// the blocks of a user message that returns tool results, which is split per result
 fn tool_result_blocks(message: &Value) -> Option<&Vec<Value>> {
     let blocks = message["content"].as_array()?;
     (message["role"] == "user" && blocks.first().is_some_and(is_tool_result)).then_some(blocks)
+}
+
+/// a user message that returns tool results belongs to the agent's turn, even with
+/// text the client appended after them
+pub(crate) fn returns_tool_results(message: &Value) -> bool {
+    tool_result_blocks(message).is_some()
 }
 
 fn take_breakpoint(block: &mut Value) -> Option<Value> {
@@ -38,12 +62,9 @@ fn take_breakpoint(block: &mut Value) -> Option<Value> {
 /// results, so a client moving its breakpoint leaves the item unchanged
 fn strip_breakpoints(item: &mut Value) -> Vec<Breakpoint> {
     let mut stripped = Vec::new();
-    for (block, content) in item["content"]
-        .as_array_mut()
-        .into_iter()
-        .flatten()
-        .enumerate()
-    {
+    let blocks = item["content"].as_array_mut().into_iter().flatten();
+    // the API accepts no breakpoint on a thinking block, so one there is left in place
+    for (block, content) in blocks.filter(|block| !is_thinking(block)).enumerate() {
         if let Some(value) = take_breakpoint(content) {
             stripped.push(Breakpoint {
                 block,
@@ -107,7 +128,13 @@ pub(crate) fn split(messages: &[Value]) -> (Vec<Value>, Layout) {
 /// blocks a receipt replaced moves to the result itself
 fn restore(item: &mut Value, breakpoints: &[Breakpoint]) {
     for breakpoint in breakpoints {
-        let Some(block) = item["content"].get_mut(breakpoint.block) else {
+        let block = item["content"].as_array_mut().and_then(|blocks| {
+            blocks
+                .iter_mut()
+                .filter(|b| !is_thinking(b))
+                .nth(breakpoint.block)
+        });
+        let Some(block) = block else {
             continue;
         };
         let target = match breakpoint.inner {
@@ -272,6 +299,28 @@ mod tests {
         let joined = join(items, &[1], &layout).unwrap();
         assert_eq!(joined[0]["content"][0]["content"], "receipt");
         assert_eq!(joined[0]["content"][0]["cache_control"], breakpoint);
+    }
+
+    #[test]
+    fn a_breakpoint_follows_its_block_when_thinking_before_it_is_stripped() {
+        let breakpoint = json!({"type": "ephemeral"});
+        let messages = vec![json!({"role": "assistant", "content": [
+            {"type": "thinking", "thinking": "hm", "signature": "s"},
+            {"type": "text", "text": "a"},
+            {"type": "text", "text": "b", "cache_control": breakpoint},
+        ]})];
+        let (mut items, layout) = split(&messages);
+        strip_thinking(&mut items[0]);
+
+        let joined = join(items, &[1], &layout).unwrap();
+
+        assert_eq!(
+            joined[0]["content"],
+            json!([
+                {"type": "text", "text": "a"},
+                {"type": "text", "text": "b", "cache_control": breakpoint},
+            ])
+        );
     }
 
     #[test]

@@ -179,10 +179,12 @@ pub fn advance_commits_a_boundary_and_rejects_a_stale_epoch(store: impl Projecti
             Boundary {
                 epoch: Epoch(1),
                 overrides: vec![receipt(1, 2)],
+                reach: 3,
             },
             Boundary {
                 epoch: Epoch(2),
                 overrides: vec![],
+                reach: 0,
             },
         ]
     );
@@ -228,6 +230,7 @@ pub fn create_rejects_inconsistent_boundaries(store: impl ProjectionStore) {
     let boundary = |epoch, overrides| Boundary {
         epoch: Epoch(epoch),
         overrides,
+        reach: 0,
     };
 
     for boundaries in [

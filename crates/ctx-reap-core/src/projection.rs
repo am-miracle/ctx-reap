@@ -179,6 +179,9 @@ pub struct Turn {
 pub struct Boundary {
     pub epoch: Epoch,
     pub overrides: Vec<Override>,
+    /// the branch's length when the boundary committed, or 0 if it overrode nothing;
+    /// thinking blocks between its first override and this point predate the rewrite
+    pub reach: usize,
 }
 
 #[derive(Clone, Debug, PartialEq)]

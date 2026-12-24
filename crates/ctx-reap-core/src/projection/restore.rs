@@ -19,9 +19,7 @@ pub fn user_text(item: &Value, protocol: Protocol) -> Option<String> {
     let is_message = match protocol {
         Protocol::ChatCompletions => true,
         Protocol::Responses => item["type"].as_str().is_none_or(|kind| kind == "message"),
-        // a message that returns tool results is part of the agent's turn, even with
-        // text the client appended after them
-        Protocol::Messages => item["content"][0]["type"] != "tool_result",
+        Protocol::Messages => !crate::messages::returns_tool_results(item),
     };
     if !is_message || item["role"] != "user" {
         return None;

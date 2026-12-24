@@ -14,7 +14,9 @@ python3 benchmarks/run.py --protocol messages --upstream https://api.anthropic.c
     --model claude-haiku-5-5 --api-key-env ANTHROPIC_API_KEY
 ```
 
-`--protocol messages` sends the same sessions as Anthropic Messages requests, with the system prompt in `system`, parallel results in one user message, and the key in `x-api-key`. Prompt tokens then include cache reads and writes, and cached tokens are cache reads.
+`--protocol messages` sends the same sessions as Anthropic Messages requests, with the system prompt in `system`, parallel results in one user message, and the key in `x-api-key`. Like an agent client, it marks cache breakpoints after the system prompt and on the newest block, and it sends no `temperature`, which current Claude models reject. Prompt tokens then include cache reads and writes, and cached tokens are cache reads.
+
+A request that fails, including with an error event mid-stream or a stream that ends before `[DONE]` or `message_stop`, stops the run rather than counting as a response.
 
 `--arms on` runs only the compaction-on arm, for comparing settings that do not affect the off arm, such as `--no-recall`, which removes `ctx_reap_recall`.
 

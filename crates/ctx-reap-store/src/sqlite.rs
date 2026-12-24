@@ -69,6 +69,7 @@ const MIGRATIONS: &[&str] = &[
     "ALTER TABLE branches ADD COLUMN calibration REAL;",
     ARCHIVE,
     TURNS,
+    "ALTER TABLE overrides ADD COLUMN reach INTEGER NOT NULL DEFAULT 0;",
 ];
 
 pub struct SqliteProjectionStore {
@@ -222,7 +223,7 @@ impl ProjectionStore for SqliteProjectionStore {
             let id = tx.last_insert_rowid();
             insert_chain(tx, id, branch.owner.0.0, 0, &branch.chain)?;
             for boundary in &branch.boundaries {
-                insert_overrides(tx, id, boundary.epoch, &boundary.overrides)?;
+                insert_overrides(tx, id, boundary.epoch, &boundary.overrides, boundary.reach)?;
             }
             for turn in &branch.turns {
                 insert_turn(tx, id, turn)?;
@@ -283,11 +284,11 @@ impl ProjectionStore for SqliteProjectionStore {
     ) -> Result<Epoch, StoreError> {
         check_archive(&overrides, &archive)?;
         self.transaction(TransactionBehavior::Immediate, |tx| {
-            let (epoch, owner): (i64, Vec<u8>) = tx
+            let (epoch, owner, length): (i64, Vec<u8>, i64) = tx
                 .query_row(
-                    "SELECT epoch, owner FROM branches WHERE id = ?1",
+                    "SELECT epoch, owner, length FROM branches WHERE id = ?1",
                     [row_id(id)],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
                 )
                 .optional()
                 .sql()?
@@ -313,7 +314,7 @@ impl ProjectionStore for SqliteProjectionStore {
                     .sql()?;
             }
             let next = actual.next();
-            insert_overrides(tx, row_id(id), next, &overrides)?;
+            insert_overrides(tx, row_id(id), next, &overrides, length as usize)?;
             tx.execute(
                 "UPDATE branches SET epoch = ?2 WHERE id = ?1",
                 params![row_id(id), next.0 as i64],
@@ -502,11 +503,12 @@ fn insert_overrides(
     id: i64,
     epoch: Epoch,
     overrides: &[Override],
+    reach: usize,
 ) -> Result<(), StoreError> {
     let mut insert = tx
         .prepare_cached(
-            "INSERT INTO overrides (branch, epoch, position, original, messages, archived)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO overrides (branch, epoch, position, original, messages, archived, reach)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         )
         .sql()?;
     for o in overrides {
@@ -518,7 +520,8 @@ fn insert_overrides(
                 o.position as i64,
                 &o.original.0[..],
                 messages,
-                o.archived.as_ref().map(|ref_id| &ref_id.0[..])
+                o.archived.as_ref().map(|ref_id| &ref_id.0[..]),
+                reach as i64
             ])
             .sql()?;
     }
@@ -604,11 +607,12 @@ fn load_branch(tx: &Transaction, id: i64) -> Result<Branch, StoreError> {
         .map(|epoch| Boundary {
             epoch: Epoch(epoch),
             overrides: Vec::new(),
+            reach: 0,
         })
         .collect();
     let mut select = tx
         .prepare_cached(
-            "SELECT epoch, position, original, messages, archived FROM overrides
+            "SELECT epoch, position, original, messages, archived, reach FROM overrides
              WHERE branch = ?1 ORDER BY epoch, position",
         )
         .sql()?;
@@ -620,14 +624,16 @@ fn load_branch(tx: &Transaction, id: i64) -> Result<Branch, StoreError> {
                 row.get::<_, Vec<u8>>(2)?,
                 row.get::<_, String>(3)?,
                 row.get::<_, Option<Vec<u8>>>(4)?,
+                row.get::<_, i64>(5)?,
             ))
         })
         .sql()?;
     for row in rows {
-        let (epoch, position, original, messages, archived) = row.sql()?;
+        let (epoch, position, original, messages, archived, reach) = row.sql()?;
         let boundary = boundaries
             .get_mut((epoch as usize).wrapping_sub(1))
             .ok_or_else(|| StoreError::Backend("override beyond the branch epoch".into()))?;
+        boundary.reach = reach as usize;
         boundary.overrides.push(Override {
             position: position as usize,
             original: Digest(bytes(original)?),

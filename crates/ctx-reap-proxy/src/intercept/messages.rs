@@ -49,12 +49,23 @@ struct Round {
 }
 
 impl Round {
-    async fn answer(session: &Session, rounds: &Rounds, content: Vec<Value>) -> Self {
+    /// a round cut off by `max_tokens` may hold a recall call with partial input, so
+    /// only a round that stopped for its tool calls is answered
+    async fn answer(
+        session: &Session,
+        rounds: &Rounds,
+        mut content: Vec<Value>,
+        stop_reason: &Value,
+    ) -> Self {
         let recall: Vec<_> = content.iter().filter(|b| is_recall(b)).cloned().collect();
         let answered = if recall.is_empty() {
             None
-        } else {
+        } else if *stop_reason == "tool_use" {
             Some(results(session, &recall, rounds.round + 1).await)
+        } else {
+            // a replayed turn must not hold a call without its result
+            content.retain(|block| !is_recall(block));
+            None
         };
         Self {
             caller: content.iter().any(is_caller_call),
@@ -140,7 +151,7 @@ pub(super) async fn complete(
         }
 
         let kept: Vec<_> = content.iter().filter(|b| !is_recall(b)).cloned().collect();
-        let round = Round::answer(&session, &rounds, content).await;
+        let round = Round::answer(&session, &rounds, content, &body["stop_reason"]).await;
         if let Some((message, answered, next)) = round.continuation(&session, &mut rounds) {
             match session
                 .continue_after(message, std::slice::from_ref(&answered), next)
@@ -352,7 +363,10 @@ async fn relay_rounds(
                 .filter(|b| b.client_index.is_some())
                 .map(|b| b.block.clone()),
         );
-        let round = Round::answer(&session, &relay.rounds, content).await;
+        let stop_reason = stop
+            .as_ref()
+            .map_or(&Value::Null, |delta| &delta["stop_reason"]);
+        let round = Round::answer(&session, &relay.rounds, content, stop_reason).await;
         // a stream cut off before message_stop is relayed as it is, not continued
         let continuation = stopped
             .then(|| round.continuation(&session, &mut relay.rounds))

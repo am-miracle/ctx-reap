@@ -1,11 +1,15 @@
 mod config;
 mod intercept;
+mod sse;
 mod usage;
 
 use std::{
     error::Error,
     io::IsTerminal,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, SystemTime},
 };
 
@@ -345,10 +349,7 @@ async fn forward(
     let stream = upstream.bytes_stream();
     let body = match calibrating {
         Some((epochs, projected)) if readable => {
-            let event_stream = headers
-                .get(header::CONTENT_TYPE)
-                .and_then(|value| value.to_str().ok())
-                .is_some_and(|value| value.starts_with("text/event-stream"));
+            let event_stream = is_event_stream(&headers);
             let mut tap = UsageTap::new(event_stream, move |prompt_tokens| {
                 calibrate(epochs, projected, prompt_tokens);
             });
@@ -677,16 +678,43 @@ impl Warmup {
 
 /// commits and warms a deferred advance once the client's response body has been sent
 /// in full, so it never competes with that response for the provider; a non-success,
-/// failed or abandoned response leaves the next request on the cached projection
+/// failed or abandoned response, or a stream that failed in band or ended before its
+/// final event, leaves the next request on the cached projection
 fn with_warmup(response: Response, warmup: Option<Warmup>) -> Response {
     let Some(warmup) = warmup.filter(|_| response.status().is_success()) else {
         return response;
     };
+    let event_stream = is_event_stream(response.headers());
     response.map(|body| {
-        let finished = futures_util::stream::once(warmup.commit_and_send())
-            .filter_map(|()| async { None::<Result<Bytes, axum::Error>> });
-        Body::from_stream(body.into_data_stream().chain(finished))
+        let completed = Arc::new(AtomicBool::new(!event_stream));
+        let seen = Arc::clone(&completed);
+        let mut completion = sse::Completion::default();
+        let data = body.into_data_stream().inspect(move |chunk| {
+            if event_stream && let Ok(bytes) = chunk {
+                completion.feed(bytes);
+                seen.store(completion.completed(), Ordering::Relaxed);
+            }
+        });
+        let finished = futures_util::stream::once(async move {
+            if !completed.load(Ordering::Relaxed) {
+                tracing::info!(
+                    branch = warmup.branch.0,
+                    "an incomplete stream left the advance uncommitted"
+                );
+            } else {
+                warmup.commit_and_send().await;
+            }
+        })
+        .filter_map(|()| async { None::<Result<Bytes, axum::Error>> });
+        Body::from_stream(data.chain(finished))
     })
+}
+
+fn is_event_stream(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.starts_with("text/event-stream"))
 }
 
 fn error(status: StatusCode, message: &str) -> Response {
@@ -1281,6 +1309,87 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_recall_call_cut_off_by_max_tokens_is_not_answered() {
+        let (proxy, upstream) = scripted_proxy(RecallLimits::default()).await;
+        let (body, refs) = archived_messages(&proxy, &upstream).await;
+        let text = json!({"type": "text", "text": "Let me look"});
+        let mut partial = recall_use("r1", &refs[0]);
+        partial["input"] = json!({});
+        upstream.then(message_reply(
+            "m1",
+            json!([text, partial]),
+            "max_tokens",
+            100,
+            5,
+        ));
+
+        let response = send_messages(&proxy, &body, "key-a", None).await;
+        let reply: Value = serde_json::from_slice(&response.bytes().await.unwrap()).unwrap();
+
+        assert_eq!(upstream.count(), 2);
+        assert_eq!(reply["content"], json!([text]));
+        assert_eq!(reply["stop_reason"], "max_tokens");
+    }
+
+    #[tokio::test]
+    async fn a_truncated_later_round_records_no_unanswered_call() {
+        let (proxy, upstream) = scripted_proxy(RecallLimits::default()).await;
+        let (body, refs) = archived_messages(&proxy, &upstream).await;
+        let text = json!({"type": "text", "text": "It printed"});
+        let mut partial = recall_use("r2", &refs[1]);
+        partial["input"] = json!({});
+        upstream
+            .then(message_reply(
+                "m1",
+                json!([recall_use("r1", &refs[0])]),
+                "tool_use",
+                100,
+                5,
+            ))
+            .then(message_reply(
+                "m2",
+                json!([text, partial]),
+                "max_tokens",
+                300,
+                7,
+            ));
+
+        let response = send_messages(&proxy, &body, "key-a", None).await;
+        let reply: Value = serde_json::from_slice(&response.bytes().await.unwrap()).unwrap();
+        assert_eq!(reply["content"], json!([text]));
+        assert_eq!(upstream.count(), 3);
+
+        upstream.then(message_reply(
+            "m3",
+            json!([{"type": "text", "text": "ok"}]),
+            "end_turn",
+            10,
+            1,
+        ));
+        let next = push(
+            &body,
+            &[
+                json!({"role": "assistant", "content": reply["content"]}),
+                json!({"role": "user", "content": "go on"}),
+            ],
+        );
+        send_messages(&proxy, &next, "key-a", None)
+            .await
+            .bytes()
+            .await
+            .unwrap();
+        let replayed = upstream.last()["messages"].as_array().unwrap().clone();
+        let at = body["messages"].as_array().unwrap().len();
+        assert_eq!(replayed[at]["content"][0]["id"], "r1");
+        assert_eq!(replayed[at + 1]["content"][0]["tool_use_id"], "r1");
+        assert_eq!(
+            replayed[at + 2],
+            json!({"role": "assistant", "content": [text]})
+        );
+        assert_eq!(replayed.len(), at + 4);
+    }
+
+    #[tokio::test]
     async fn streams_messages_recall_rounds_as_one_message() {
         let (proxy, upstream) = scripted_proxy(RecallLimits::default()).await;
         let (mut body, refs) = archived_messages(&proxy, &upstream).await;
@@ -1602,6 +1711,78 @@ mod tests {
         let limited = send(&proxy, &body, "Bearer a", "c1", None).await;
         assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
         limited.bytes().await.unwrap();
+        let retry = send(&proxy, &body, "Bearer a", "c1", None).await;
+        assert_eq!(reported(&retry, "x-ctx-reap-receipts"), "0");
+        retry.bytes().await.unwrap();
+        for _ in 0..200 {
+            if captured.lock().unwrap().len() == 3 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+
+        assert_eq!(forwarded(1)["messages"], body["messages"]);
+        assert!(!receipt_refs(&forwarded(2)["messages"]).is_empty());
+        assert_eq!(forwarded(2)["max_tokens"], 1);
+    }
+
+    #[tokio::test]
+    async fn an_incomplete_stream_leaves_the_retry_on_the_cached_projection() {
+        let error = "data: {\"error\": {\"message\": \"overloaded\"}}\n\n";
+        let cut_off = "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"partial\"},\"finish_reason\":null}]}\n\n";
+        for (first, marker) in [(error, "overloaded"), (cut_off, "partial")] {
+            incomplete_stream_keeps_the_cached_projection(first, marker).await;
+        }
+    }
+
+    async fn incomplete_stream_keeps_the_cached_projection(first: &'static str, marker: &str) {
+        let (probe, _) = epoch_proxy().await;
+        let mut body = history(3);
+        body["stream"] = json!(true);
+        let estimated: u64 = reported(
+            &send(&probe, &body, "Bearer a", "c1", None).await,
+            "x-ctx-reap-estimated-tokens",
+        )
+        .parse()
+        .unwrap();
+        let captured = Captured::default();
+        let sink = Arc::clone(&captured);
+        let upstream = Router::new().fallback(move |headers: HeaderMap, body: Bytes| {
+            let sink = Arc::clone(&sink);
+            async move {
+                let mut sink = sink.lock().unwrap();
+                sink.push((headers, serde_json::from_slice(&body).unwrap()));
+                if sink.len() == 1 {
+                    ([(header::CONTENT_TYPE, "text/event-stream")], first).into_response()
+                } else {
+                    axum::Json(json!({"usage": {"prompt_tokens": 1}})).into_response()
+                }
+            }
+        });
+        let policy = AdvancePolicy {
+            high_watermark: estimated - 1,
+            ..POLICY
+        };
+        let (proxy, _) = proxy_with(
+            Box::new(MemoryProjectionStore::new()),
+            upstream,
+            RecallLimits::default(),
+            policy,
+            true,
+        )
+        .await;
+        let forwarded = |n: usize| captured.lock().unwrap()[n].1.clone();
+
+        let failed = send(&proxy, &body, "Bearer a", "c1", None).await;
+        assert_eq!(failed.status(), StatusCode::OK);
+        assert!(
+            String::from_utf8(failed.bytes().await.unwrap().to_vec())
+                .unwrap()
+                .contains(marker)
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(captured.lock().unwrap().len(), 1);
+
         let retry = send(&proxy, &body, "Bearer a", "c1", None).await;
         assert_eq!(reported(&retry, "x-ctx-reap-receipts"), "0");
         retry.bytes().await.unwrap();

@@ -121,11 +121,21 @@ pub fn compact_responses_input(items: &mut [Value], policy: Policy) -> Compactio
 pub fn compact_messages(messages: &mut Vec<Value>, policy: Policy) -> Compaction {
     let (mut items, layout) = messages::split(messages);
     let layout_len = items.len();
-    let compaction = compact(&mut items, policy, Protocol::Messages);
-    if compaction.receipts > 0 {
-        *messages = messages::join(items, &vec![1; layout_len], &layout)
-            .expect("compaction keeps one item per position");
+    let (compaction, first) = compact_from(&mut items, policy, Protocol::Messages);
+    let Some(first) = first else {
+        return compaction;
+    };
+    // a receipt first appears on the request whose history newly holds the answer that
+    // closed an exchange; everything after the last closed answer was produced against
+    // these receipts, which tests/thinking_validity.rs replays request by request
+    let closed = closed_exchanges(&items, Protocol::Messages);
+    if let Some(last) = closed.last() {
+        items[first + 1..=last.end]
+            .iter_mut()
+            .for_each(messages::strip_thinking);
     }
+    *messages = messages::join(items, &vec![1; layout_len], &layout)
+        .expect("compaction keeps one item per position");
     compaction
 }
 
@@ -213,12 +223,12 @@ fn classify_messages(message: &Value) -> Item<'_> {
                 Item::Other
             }
         }
-        Some("user") => match blocks.first() {
-            Some(block) if block["type"] == "tool_result" => block["tool_use_id"]
+        Some("user") if messages::returns_tool_results(message) => {
+            message["content"][0]["tool_use_id"]
                 .as_str()
-                .map_or(Item::Other, Item::Output),
-            _ => Item::Boundary,
-        },
+                .map_or(Item::Other, Item::Output)
+        }
+        Some("user") => Item::Boundary,
         _ => Item::Other,
     }
 }
@@ -261,6 +271,8 @@ struct Exchange {
     /// the first item that declared a call
     start: usize,
     outputs: Vec<usize>,
+    /// the answer that closed it
+    end: usize,
 }
 
 /// closed exchanges, oldest first, with their output positions sorted
@@ -291,6 +303,7 @@ fn closed_exchanges(items: &[Value], protocol: Protocol) -> Vec<Exchange> {
                     completed.push(Exchange {
                         start,
                         outputs: positions,
+                        end: index,
                     });
                 }
                 start = None;
@@ -328,6 +341,16 @@ fn with_receipt(
 }
 
 fn compact(items: &mut [Value], policy: Policy, protocol: Protocol) -> Compaction {
+    compact_from(items, policy, protocol).0
+}
+
+/// the compaction and the position of its first receipt
+fn compact_from(
+    items: &mut [Value],
+    policy: Policy,
+    protocol: Protocol,
+) -> (Compaction, Option<usize>) {
+    let mut first = None;
     let completed = closed_exchanges(items, protocol);
     let eligible = completed
         .len()
@@ -348,10 +371,11 @@ fn compact(items: &mut [Value], policy: Policy, protocol: Protocol) -> Compactio
                 compaction.receipts += 1;
                 compaction.omitted_bytes += omitted;
                 items[index] = compacted;
+                first.get_or_insert(index);
             }
         }
     }
-    compaction
+    (compaction, first)
 }
 
 fn outline_receipt(

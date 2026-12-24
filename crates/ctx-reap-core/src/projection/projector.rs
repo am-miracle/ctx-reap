@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::io;
+use std::ops::Range;
 use std::sync::{Mutex, PoisonError};
 use std::time::SystemTime;
 
@@ -324,7 +325,7 @@ impl<S: ProjectionStore> Projector<S> {
         let (mut branch, seen) = self.resolve(request, &chain)?;
         let ratio = branch.calibration.unwrap_or(1.0);
         let calibrate = |tokens: u64| (tokens as f64 * ratio).round() as u64;
-        let mut items = apply(request.items, &branch);
+        let (mut items, mut spans) = apply(request.items, &branch);
         let candidates = self.candidates(request, &branch, &chain);
         let savings: Vec<u64> = candidates
             .iter()
@@ -383,6 +384,11 @@ impl<S: ProjectionStore> Projector<S> {
                     advanced.boundaries.push(Boundary {
                         epoch: advanced.epoch,
                         overrides: overrides.clone(),
+                        reach: if overrides.is_empty() {
+                            0
+                        } else {
+                            request.items.len()
+                        },
                     });
                     epoch = advanced.epoch;
                     let pending = PendingAdvance {
@@ -401,14 +407,14 @@ impl<S: ProjectionStore> Projector<S> {
                     {
                         Ok(_) => {
                             branch = self.store.branch(branch.id)?;
-                            items = apply(request.items, &branch);
+                            (items, spans) = apply(request.items, &branch);
                             epoch = branch.epoch;
                             Some(advance)
                         }
                         // another process sharing the store committed first; use its projection
                         Err(StoreError::StaleEpoch { .. }) => {
                             branch = self.store.branch(branch.id)?;
-                            items = apply(request.items, &branch);
+                            (items, spans) = apply(request.items, &branch);
                             epoch = branch.epoch;
                             summaries = 0;
                             None
@@ -424,7 +430,7 @@ impl<S: ProjectionStore> Projector<S> {
             None => None,
         };
         let mut warm = deferred.as_ref().map(|(advanced, pending)| Warm {
-            items: apply(request.items, advanced),
+            items: apply(request.items, advanced).0,
             pending: pending.clone(),
         });
         let mut restored_sources = 0;
@@ -474,11 +480,7 @@ impl<S: ProjectionStore> Projector<S> {
             warm,
             restored_sources,
             summaries,
-            spans: if request.protocol == Protocol::Messages {
-                spans(request.items, &branch)
-            } else {
-                Vec::new()
-            },
+            spans,
         }))
     }
 
@@ -838,23 +840,38 @@ fn replacements<'a>(items: &[Value], branch: &'a Branch) -> Vec<Option<&'a [Valu
         .collect()
 }
 
-fn apply(items: &[Value], branch: &Branch) -> Vec<Value> {
+/// positions whose thinking predates a boundary that rewrote an earlier item
+fn stale_thinking(boundaries: &[Boundary]) -> Vec<Range<usize>> {
+    boundaries
+        .iter()
+        .filter_map(|boundary| {
+            let first = boundary.overrides.iter().map(|o| o.position).min()?;
+            Some(first + 1..boundary.reach)
+        })
+        .collect()
+}
+
+/// the projected messages, and how many of them each item became; thinking blocks that
+/// a boundary invalidated stay stripped on every later request
+fn apply(items: &[Value], branch: &Branch) -> (Vec<Value>, Vec<usize>) {
+    let stale = stale_thinking(&branch.boundaries);
     let mut projected = Vec::with_capacity(items.len());
-    for (item, replacement) in items.iter().zip(replacements(items, branch)) {
+    let mut spans = Vec::with_capacity(items.len());
+    for (position, (item, replacement)) in items.iter().zip(replacements(items, branch)).enumerate()
+    {
+        let start = projected.len();
         match replacement {
             Some(messages) => projected.extend_from_slice(messages),
             None => projected.push(item.clone()),
         }
+        if stale.iter().any(|range| range.contains(&position)) {
+            projected[start..]
+                .iter_mut()
+                .for_each(messages::strip_thinking);
+        }
+        spans.push(replacement.map_or(1, <[Value]>::len));
     }
-    projected
-}
-
-/// how many projected messages each item becomes
-fn spans(items: &[Value], branch: &Branch) -> Vec<usize> {
-    replacements(items, branch)
-        .into_iter()
-        .map(|replacement| replacement.map_or(1, <[Value]>::len))
-        .collect()
+    (projected, spans)
 }
 
 fn serialized_len(items: &[Value]) -> usize {
@@ -1722,7 +1739,13 @@ mod tests {
         let receipt = results[1]["content"].as_str().unwrap();
         assert!(receipt.contains("bytes of completed tool output archived as ref_id"));
         assert_eq!(results[1]["tool_use_id"], "run_0");
-        assert_eq!(projection.items[4..], items[4..]);
+        let without_thinking = |items: &[Value]| {
+            let mut items = items.to_vec();
+            items.iter_mut().for_each(messages::strip_thinking);
+            items
+        };
+        assert_ne!(without_thinking(&items[4..]), items[4..]);
+        assert_eq!(projection.items[4..], without_thinking(&items[4..]));
 
         let ref_id = |text: &str| {
             let start = text.find("ref_id ").unwrap() + "ref_id ".len();
@@ -1741,6 +1764,16 @@ mod tests {
 
         let retried = project(&projector, messages_request(&items));
         assert_eq!(retried.items, projection.items);
+
+        let fresh = json!({"role": "assistant", "content": [
+            {"type": "thinking", "thinking": "After the receipts.", "signature": "new"},
+            {"type": "text", "text": "answer 2"},
+        ]});
+        let mut later = items.clone();
+        later.extend([fresh.clone(), json!({"role": "user", "content": "next"})]);
+        let next = project(&projector, messages_request(&later));
+        assert_eq!(next.items[..projection.items.len()], projection.items[..]);
+        assert_eq!(next.items[items.len()], fresh);
     }
 
     #[test]

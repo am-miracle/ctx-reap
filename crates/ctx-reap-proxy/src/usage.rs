@@ -1,5 +1,7 @@
 use serde_json::Value;
 
+use crate::sse::Lines;
+
 /// the prompt tokens a usage object reports under Chat Completions, Responses or
 /// Messages names; Messages counts cache reads and writes outside `input_tokens`
 pub fn prompt_tokens(usage: &Value) -> Option<u64> {
@@ -26,8 +28,9 @@ const MAX_BUFFER: usize = 8 * 1024 * 1024;
 /// `report` once with them. Event streams are scanned line by line; a JSON body
 /// is parsed when the tap is dropped at the end of the stream.
 pub struct UsageTap<F: FnOnce(u64)> {
-    event_stream: bool,
-    buffer: Vec<u8>,
+    /// `None` for a JSON body
+    lines: Option<Lines>,
+    body: Vec<u8>,
     overflowed: bool,
     report: Option<F>,
 }
@@ -35,35 +38,26 @@ pub struct UsageTap<F: FnOnce(u64)> {
 impl<F: FnOnce(u64)> UsageTap<F> {
     pub fn new(event_stream: bool, report: F) -> Self {
         Self {
-            event_stream,
-            buffer: Vec::new(),
+            lines: event_stream.then(|| Lines::new(MAX_BUFFER)),
+            body: Vec::new(),
             overflowed: false,
             report: Some(report),
         }
     }
 
-    pub fn feed(&mut self, mut chunk: &[u8]) {
+    pub fn feed(&mut self, chunk: &[u8]) {
         if self.report.is_none() {
             return;
         }
-        if self.event_stream {
-            while let Some(newline) = chunk.iter().position(|&byte| byte == b'\n') {
-                if !self.overflowed {
-                    self.buffer.extend_from_slice(&chunk[..newline]);
-                    let line = std::mem::take(&mut self.buffer);
-                    self.event_line(&line);
-                }
-                self.overflowed = false;
-                self.buffer.clear();
-                chunk = &chunk[newline + 1..];
-            }
-        }
-        if !self.overflowed {
-            if self.buffer.len() + chunk.len() > MAX_BUFFER {
+        if let Some(mut lines) = self.lines.take() {
+            lines.feed(chunk, |line| self.event_line(line));
+            self.lines = Some(lines);
+        } else if !self.overflowed {
+            if self.body.len() + chunk.len() > MAX_BUFFER {
                 self.overflowed = true;
-                self.buffer = Vec::new();
+                self.body = Vec::new();
             } else {
-                self.buffer.extend_from_slice(chunk);
+                self.body.extend_from_slice(chunk);
             }
         }
     }
@@ -98,10 +92,10 @@ impl<F: FnOnce(u64)> UsageTap<F> {
 
 impl<F: FnOnce(u64)> Drop for UsageTap<F> {
     fn drop(&mut self) {
-        if !self.event_stream
+        if self.lines.is_none()
             && !self.overflowed
             && self.report.is_some()
-            && let Ok(body) = serde_json::from_slice::<Value>(&self.buffer)
+            && let Ok(body) = serde_json::from_slice::<Value>(&self.body)
         {
             self.found(&body);
         }
